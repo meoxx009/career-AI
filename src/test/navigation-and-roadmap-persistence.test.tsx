@@ -312,6 +312,8 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     fireEvent.click(screen.getByTestId('activate-frontend'));
     await waitFor(() => {
       expect(screen.getByTestId('active-role-id').textContent).toBe('2');
+      expect(Number(screen.getByTestId('tasks-count').textContent)).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId('persistence-status').textContent).toBe('saved');
     });
     fireEvent.click(screen.getByTestId('toggle-first-task'));
     await waitFor(() => {
@@ -362,6 +364,8 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     fireEvent.click(screen.getByTestId('activate-frontend'));
     await waitFor(() => {
       expect(screen.getByTestId('active-role-id').textContent).toBe('2');
+      expect(Number(screen.getByTestId('tasks-count').textContent)).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId('persistence-status').textContent).toBe('saved');
     });
     fireEvent.click(screen.getByTestId('toggle-first-task'));
     await waitFor(() => {
@@ -392,6 +396,8 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     fireEvent.click(screen.getByTestId('activate-data'));
     await waitFor(() => {
       expect(screen.getByTestId('active-role-id').textContent).toBe('3');
+      expect(Number(screen.getByTestId('tasks-count').textContent)).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId('persistence-status').textContent).toBe('saved');
       expect(screen.getByText(/TARGET PATH \/ DATA ANALYST/i)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId('toggle-first-task'));
@@ -456,6 +462,8 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     fireEvent.click(screen.getByTestId('activate-frontend'));
     await waitFor(() => {
       expect(screen.getByTestId('active-role-id').textContent).toBe('2');
+      expect(Number(screen.getByTestId('tasks-count').textContent)).toBeGreaterThanOrEqual(2);
+      expect(screen.getByTestId('persistence-status').textContent).toBe('saved');
     });
 
     const initialCount = Number(screen.getByTestId('tasks-count').textContent);

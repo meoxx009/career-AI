@@ -957,6 +957,21 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       ...updatedProfileUpdates,
     }));
 
+    // Seed deterministic baseline tasks immediately when activating or switching roles so
+    // selectedRoleId and roadmapTasks are never in a transient 0-task / stale-role split state
+    // while async repository lookup resolves.
+    const baselinePlan = generateRoadmapPlan({
+      roleId,
+      weeklyStudyHours: nextProfileState.hoursPerWeek || 8,
+      templates: SEED_ROADMAP_TEMPLATES,
+      observations: skillObservations,
+    });
+    const baselineTasks = baselinePlan.valid ? baselinePlan.tasks : [];
+    if (prevRoleId !== roleId || prevTasks.length === 0) {
+      roadmapTasksRef.current = baselineTasks;
+      setRoadmapTasks(baselineTasks);
+    }
+
     // Persist outgoing role's roadmap tasks before switching to a different role
     if (prevHasSelected && prevRoleId && prevRoleId !== roleId && prevTasks.length > 0 && !currentProfile.isGuestDemo) {
       await defaultRoadmapRepository.saveRoadmapTasks(effectiveUserId, prevRoleId, prevTasks).catch(() => {});
@@ -968,23 +983,18 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       return false;
     }
 
-    let nextTasks: RoadmapTask[] = [];
+    let nextTasks: RoadmapTask[];
     if (!existingRes.error && existingRes.data && existingRes.data.length > 0) {
       nextTasks = existingRes.data;
+      roadmapTasksRef.current = nextTasks;
+      setRoadmapTasks(nextTasks);
+    } else if (roadmapTasksRef.current.length > 0) {
+      nextTasks = roadmapTasksRef.current;
     } else {
-      const result = generateRoadmapPlan({
-        roleId,
-        weeklyStudyHours: profileRef.current.hoursPerWeek || 8,
-        templates: SEED_ROADMAP_TEMPLATES,
-        observations: skillObservations,
-      });
-      if (result.valid) {
-        nextTasks = result.tasks;
-      }
+      nextTasks = baselineTasks;
+      roadmapTasksRef.current = nextTasks;
+      setRoadmapTasks(nextTasks);
     }
-
-    roadmapTasksRef.current = nextTasks;
-    setRoadmapTasks(nextTasks);
 
     if (!currentUser || currentProfile.isGuestDemo) {
       if (!currentProfile.isGuestDemo && nextTasks.length > 0) {
