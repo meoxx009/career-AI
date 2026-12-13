@@ -31,6 +31,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import type { FontSizePreference } from '../types';
+import { HowWeUseYourDataCard } from '../components/PolicyContent';
 
 const FONT_SIZE_OPTIONS: Array<{
   id: FontSizePreference;
@@ -546,99 +547,7 @@ export const Settings: React.FC = () => {
 
         {/* C. Professional "How We Use Your Data" Section */}
         <section id="privacy" aria-labelledby="how-we-use-data-heading">
-          <DarkCard style={{ border: '1px solid rgba(250, 243, 225, 0.2)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
-              <Lock size={20} color="var(--color-tangerine)" aria-hidden="true" />
-              <h2 id="how-we-use-data-heading" style={{ margin: 0, color: 'var(--color-linen)', fontSize: '1.25rem' }}>
-                How We Use Your Data
-              </h2>
-            </div>
-            <p className="muted-light" style={{ margin: '0 0 20px', fontSize: '0.86rem', lineHeight: 1.6 }}>
-              CareerAI is built around a non-negotiable trust contract. We do not monetize user data, sell student lead lists to recruiters, or expose private learning records.
-            </p>
-
-            <div style={{ display: 'grid', gap: '14px' }}>
-              {/* Point 1 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>1. Local-First Guest Storage: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  In unauthenticated guest mode, all diagnostic answers, roadmap tasks, and resume drafts are stored strictly in local browser storage (<code style={{ color: 'var(--color-tangerine)' }}>career_ai_state_v3</code>). No remote server session is initiated.
-                </span>
-              </div>
-
-              {/* Point 2 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>2. User-Scoped Persistence: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  For signed-in accounts, records are persisted into user-isolated tables. Your progress is tied strictly to your authenticated session.
-                </span>
-              </div>
-
-              {/* Point 3 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>3. Row-Level Security (RLS): </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  Supabase database policies guarantee that each row can only be queried or mutated by its authenticated owner (<code style={{ color: 'var(--color-tangerine)' }}>auth.uid()</code>). Anonymous requests are denied access to user-owned tables.
-                </span>
-              </div>
-
-              {/* Point 4 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>4. Telemetry Privacy Sanitization: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  Product analytics capture only coarse feature interaction timestamps. Raw resume text, interview answer bodies, and private payload data are explicitly stripped before event logging.
-                </span>
-              </div>
-
-              {/* Point 5 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>5. Optional AI &amp; Explicit Consent: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  External AI assistance is strictly opt-in and requires prior user consent. When disabled or disconnected, CareerAI operates seamlessly via pure deterministic engines.
-                </span>
-              </div>
-
-              {/* Point 6 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>6. Mandatory Review of AI Output: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  Every AI-assisted recommendation is tagged with &ldquo;AI suggestion — review before using&rdquo; and requires candidate confirmation. We never auto-apply unverified metrics.
-                </span>
-              </div>
-
-              {/* Point 7 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>7. No Placement or Admission Guarantees: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  CareerAI provides structured educational diagnostic guidance. We do not promise employment, salaries, university admission, or job placement.
-                </span>
-              </div>
-
-              {/* Point 8 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>8. Data Portability &amp; Export: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  You have the right to download your entire learning history, observations, and resume drafts in machine-readable JSON format at any time.
-                </span>
-              </div>
-
-              {/* Point 9 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>9. Self-Serve Data Erasure: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  You can immediately wipe all your profile, assessment, roadmap, and interview records with a single click in this Settings console.
-                </span>
-              </div>
-
-              {/* Point 10 */}
-              <div style={{ padding: '12px 16px', background: 'var(--color-black-soft)', borderRadius: 'var(--radius-sm)', borderLeft: '3px solid var(--color-tangerine)' }}>
-                <strong style={{ color: 'var(--color-linen)', fontSize: '0.88rem' }}>10. Disclosed P1 Boundary: </strong>
-                <span style={{ color: 'var(--color-muted-light)', fontSize: '0.84rem' }}>
-                  Complete administrative erasure of the Supabase <code style={{ color: 'var(--color-tangerine)' }}>auth.users</code> authentication credential record requires a service-role function that is intentionally withheld from the client for security.
-                </span>
-              </div>
-            </div>
-          </DarkCard>
+          <HowWeUseYourDataCard asHeading="h2" />
         </section>
 
         {/* D. Terms, Privacy & AI Safety Route Links */}

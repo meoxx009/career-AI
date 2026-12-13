@@ -4,6 +4,8 @@ import { BrandMark, Toast } from './DesignSystem';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useCareer } from '../context/CareerContext';
 import { NavbarProfile } from './NavbarProfile';
+import { LandingPolicyModal } from './LandingPolicyModal';
+import type { LandingPolicyType } from './PolicyContent';
 import { Menu, X, Sparkles, RefreshCw } from 'lucide-react';
 
 interface AppShellProps {
@@ -24,8 +26,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
     signOut,
   } = useCareer();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeLandingPolicy, setActiveLandingPolicy] = useState<LandingPolicyType | null>(null);
   const location = useLocation();
   const isLanding = location.pathname === '/';
+
+  // Ensure Landing policy popup closes automatically if navigating away from Landing
+  const visibleLandingPolicy = isLanding ? activeLandingPolicy : null;
 
   // Handle escape key to close mobile dialog
   useEffect(() => {
@@ -411,10 +417,57 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
             <h3 className="footer-col-heading">Trust &amp; Privacy</h3>
             <ul className="footer-links-list">
               <li><Link to="/settings">Settings</Link></li>
-              <li><Link to="/settings#privacy">How we use your data</Link></li>
-              <li><Link to="/terms">Terms of Use</Link></li>
-              <li><Link to="/privacy">Privacy &amp; Data</Link></li>
-              <li><Link to="/ai-safety">AI Safety</Link></li>
+              {isLanding ? (
+                <>
+                  <li>
+                    <button
+                      type="button"
+                      className="footer-link-button"
+                      aria-haspopup="dialog"
+                      onClick={() => setActiveLandingPolicy('data-usage')}
+                    >
+                      How we use your data
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      className="footer-link-button"
+                      aria-haspopup="dialog"
+                      onClick={() => setActiveLandingPolicy('terms')}
+                    >
+                      Terms of Use
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      className="footer-link-button"
+                      aria-haspopup="dialog"
+                      onClick={() => setActiveLandingPolicy('privacy')}
+                    >
+                      Privacy &amp; Data
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      className="footer-link-button"
+                      aria-haspopup="dialog"
+                      onClick={() => setActiveLandingPolicy('ai-safety')}
+                    >
+                      AI Safety
+                    </button>
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li><Link to="/settings#privacy">How we use your data</Link></li>
+                  <li><Link to="/terms">Terms of Use</Link></li>
+                  <li><Link to="/privacy">Privacy &amp; Data</Link></li>
+                  <li><Link to="/ai-safety">AI Safety</Link></li>
+                </>
+              )}
             </ul>
           </div>
         </div>
@@ -424,9 +477,15 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
           <p className="footer-disclaimer">
             CareerAI provides learning and preparation guidance. It does not guarantee admission, employment, salary, placement or ATS screening results. All recommendations are evidence-based estimates, not predictions or verdicts.
           </p>
-          <span className="footer-copyright">© 2026 CareerAI. Built for clearer next steps.</span>
+          <span className="footer-copyright">© CareerAI. Built for clearer next steps.</span>
         </div>
       </footer>
+
+      {/* Liquid Glass Trust & Privacy Popup (Public Landing Page Only) */}
+      <LandingPolicyModal
+        activePolicy={visibleLandingPolicy}
+        onClose={() => setActiveLandingPolicy(null)}
+      />
 
       {/* Global Toast */}
       <Toast message={toastMessage} />

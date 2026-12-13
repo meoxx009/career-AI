@@ -274,12 +274,12 @@ describe('Prompt 8 & Gate 8 — Settings, Font Sizing, Profile Edit & Legal Tran
       expect(screen.getByText(/10\. disclosed p1 boundary/i)).toBeInTheDocument();
     });
 
-    it('renders footer links pointing to real legal and settings routes', () => {
-      render(
-        <MemoryRouter initialEntries={['/']}>
+    it('renders footer links pointing to real legal and settings routes on internal pages and modal buttons on landing', () => {
+      const internalRender = render(
+        <MemoryRouter initialEntries={['/dashboard']}>
           <CareerProvider>
             <AppShell>
-              <div>Landing Content</div>
+              <div>Internal Content</div>
             </AppShell>
           </CareerProvider>
         </MemoryRouter>
@@ -296,6 +296,23 @@ describe('Prompt 8 & Gate 8 — Settings, Font Sizing, Profile Edit & Legal Tran
 
       const howWeUseDataLink = screen.getByRole('link', { name: /how we use your data/i });
       expect(howWeUseDataLink).toHaveAttribute('href', '/settings#privacy');
+
+      internalRender.unmount();
+
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <CareerProvider>
+            <AppShell>
+              <div>Landing Content</div>
+            </AppShell>
+          </CareerProvider>
+        </MemoryRouter>
+      );
+
+      expect(screen.getByRole('button', { name: /how we use your data/i })).toHaveAttribute('aria-haspopup', 'dialog');
+      expect(screen.getByRole('button', { name: /terms of use/i })).toHaveAttribute('aria-haspopup', 'dialog');
+      expect(screen.getByRole('button', { name: /privacy & data/i })).toHaveAttribute('aria-haspopup', 'dialog');
+      expect(screen.getByRole('button', { name: /ai safety/i })).toHaveAttribute('aria-haspopup', 'dialog');
     });
   });
 });

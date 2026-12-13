@@ -861,10 +861,14 @@ h3 {
 
 .starting-card {
   border-radius: var(--radius-lg);
-  padding: 32px 28px;
-  min-height: 320px;
+  padding: 26px 24px;
+  min-height: 292px;
   display: flex;
   flex-direction: column;
+}
+
+.starting-card .eyebrow {
+  margin-bottom: 10px;
 }
 
 .starting-card-title {
@@ -872,7 +876,7 @@ h3 {
   font-size: 2.2rem;
   line-height: 1;
   font-weight: 600;
-  margin: 28px 0 14px;
+  margin: 18px 0 12px;
 }
 
 .starting-card-title span {
@@ -887,7 +891,14 @@ h3 {
 
 .starting-card .card-link,
 .starting-card .text-link {
-  margin-top: 24px;
+  margin-top: 18px;
+}
+
+/* Scoped Landing Career Suggestion Card Spacing */
+.paths .path-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
 }
 
 @media (max-width: 900px) {
@@ -950,15 +961,210 @@ h3 {
   gap: 10px;
 }
 
-.footer-links-list a {
+.footer-links-list a,
+.footer-links-list button.footer-link-button {
   color: var(--color-muted-light);
   text-decoration: none;
   font-size: 0.84rem;
   transition: color 0.15s ease;
 }
 
-.footer-links-list a:hover {
+.footer-links-list button.footer-link-button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-family: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.footer-links-list a:hover,
+.footer-links-list button.footer-link-button:hover {
   color: var(--color-tangerine);
+}
+
+/* Liquid Glass Trust & Privacy Modal */
+.policy-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  background: rgba(8, 11, 12, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  overscroll-behavior: contain;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding:
+    max(16px, env(safe-area-inset-top))
+    max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+}
+
+.policy-modal-glass {
+  position: relative;
+  width: min(860px, 100%);
+  max-height: min(84vh, 84dvh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: rgba(20, 22, 24, 0.96);
+  border: 1px solid rgba(250, 243, 225, 0.18);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(250, 243, 225, 0.16);
+  color: var(--color-linen);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .policy-modal-glass {
+    background: linear-gradient(
+      155deg,
+      rgba(34, 34, 34, 0.84) 0%,
+      rgba(16, 20, 21, 0.88) 100%
+    );
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
+    backdrop-filter: blur(18px) saturate(120%);
+  }
+}
+
+.policy-modal-glass::before {
+  content: '';
+  position: absolute;
+  top: -120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 75%;
+  height: 220px;
+  background: radial-gradient(circle, rgba(255, 109, 31, 0.16) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.policy-modal-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 28px 18px;
+  border-bottom: 1px solid rgba(250, 243, 225, 0.14);
+}
+
+.policy-modal-eyebrow {
+  margin: 0 !important;
+  color: var(--color-tangerine);
+}
+
+.policy-modal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.9rem, 3.4vw, 2.5rem);
+  line-height: 0.95;
+  color: var(--color-linen);
+}
+
+.policy-modal-subtitle {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  color: var(--color-muted-light);
+}
+
+.policy-modal-close-btn {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(250, 243, 225, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--color-linen);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.policy-modal-close-btn:hover {
+  background: rgba(255, 109, 31, 0.14);
+  border-color: var(--color-tangerine);
+  color: var(--color-tangerine);
+}
+
+.policy-modal-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 22px 28px;
+}
+
+.policy-modal-body .dark-card {
+  background: rgba(16, 20, 21, 0.68);
+  border-color: rgba(250, 243, 225, 0.14);
+  padding: 22px;
+}
+
+.policy-modal-body .cotton-card {
+  padding: 22px;
+}
+
+.policy-modal-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 28px;
+  border-top: 1px solid rgba(250, 243, 225, 0.14);
+  background: rgba(8, 11, 12, 0.45);
+}
+
+.policy-modal-footer-note {
+  font-size: 0.76rem;
+  color: var(--color-muted-light);
+}
+
+.policy-modal-back-btn {
+  padding: 10px 20px;
+}
+
+@media (max-width: 650px) {
+  .policy-modal-backdrop {
+    padding:
+      max(10px, env(safe-area-inset-top))
+      max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+  }
+  .policy-modal-glass {
+    max-height: min(88vh, 88dvh);
+    border-radius: var(--radius-md);
+  }
+  .policy-modal-header {
+    padding: 18px 18px 14px;
+  }
+  .policy-modal-body {
+    padding: 16px 18px;
+  }
+  .policy-modal-footer {
+    padding: 14px 18px;
+  }
+  .policy-modal-footer-note {
+    display: none;
+  }
+  .policy-modal-back-btn {
+    width: 100%;
+  }
 }
 
 .footer-bottom-row {

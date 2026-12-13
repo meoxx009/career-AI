@@ -134,9 +134,10 @@ describe('Gate 2 — Landing page, Natural color, Professional Footer', () => {
       expect(screen.getByText(/does not guarantee admission/i)).toBeDefined();
     });
 
-    it('shows copyright notice', () => {
+    it('shows copyright notice without creation/release year', () => {
       renderLanding();
-      expect(screen.getByText(/© 2026 CareerAI/i)).toBeDefined();
+      expect(screen.getByText(/© CareerAI\. Built for clearer next steps\./i)).toBeDefined();
+      expect(screen.queryByText(/© 2026/i)).toBeNull();
     });
 
     it('shows footer navigation links for all main routes', () => {
