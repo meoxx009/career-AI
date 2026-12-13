@@ -483,4 +483,38 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
       expect(screen.getAllByRole('button', { name: /cannot complete .* prerequisite incomplete/i }).length).toBeGreaterThan(0);
     });
   });
+
+  it('TEST K: contains ambient glow blooms inside .ambient-layer and preserves header alignment classes across fresh and demo modes', async () => {
+    const { container } = renderWorkflow('/dashboard');
+
+    const appContainer = container.querySelector('.app-container');
+    expect(appContainer).not.toBeNull();
+
+    const ambientLayer = appContainer?.querySelector(':scope > .ambient-layer');
+    expect(ambientLayer).not.toBeNull();
+    expect(ambientLayer?.querySelector('.ambient-top')).not.toBeNull();
+    expect(ambientLayer?.querySelector('.ambient-bottom')).not.toBeNull();
+
+    const header = screen.getByRole('banner');
+    expect(header.classList.contains('site-header')).toBe(true);
+    expect(header.classList.contains('site-header--demo')).toBe(false);
+    expect(header.querySelector('.header-actions')).not.toBeNull();
+
+    const desktopNav = screen.getByRole('navigation', { name: /primary navigation/i });
+    const desktopLabels = within(desktopNav).getAllByRole('link').map(el => el.textContent?.trim());
+    expect(desktopLabels).toEqual(EXPECTED_NAV_ORDER);
+
+    // Enable demo mode and verify demo header modifier + responsive mobile drawer actions
+    fireEvent.click(screen.getByTestId('load-demo'));
+    await waitFor(() => {
+      expect(header.classList.contains('site-header--demo')).toBe(true);
+      expect(header.querySelector('.header-demo-reset')).not.toBeNull();
+      expect(header.querySelector('.header-profile-link')).not.toBeNull();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /open navigation menu/i }));
+    const mobileDialog = screen.getByRole('dialog', { name: /mobile navigation/i });
+    expect(within(mobileDialog).getByRole('link', { name: 'Profile' })).toBeInTheDocument();
+    expect(within(mobileDialog).getByRole('button', { name: /reset demo data/i })).toBeInTheDocument();
+  });
 });

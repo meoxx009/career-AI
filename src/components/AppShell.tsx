@@ -57,11 +57,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
       </a>
 
       {/* Background ambient lighting blooms */}
-      <div className="ambient ambient-top" aria-hidden="true" />
-      <div className="ambient ambient-bottom" aria-hidden="true" />
+      <div className="ambient-layer" aria-hidden="true">
+        <div className="ambient ambient-top" />
+        <div className="ambient ambient-bottom" />
+      </div>
 
       {/* Accessible Global Header */}
-      <header className="site-header shell" role="banner">
+      <header className={`site-header shell${!isLanding && isDemoMode ? ' site-header--demo' : ''}`} role="banner">
         <div className="header-left">
           <NavLink to="/" aria-label="CareerAI home">
             <BrandMark />
@@ -96,7 +98,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
           </nav>
         )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div className="header-actions">
           {isLanding ? (
             /* Landing: public brand + authentication actions only */
             <>
@@ -146,7 +148,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
                 <button
                   type="button"
                   onClick={resetToDemo}
-                  className="button-text"
+                  className="button-text header-demo-reset"
                   style={{ fontSize: '0.74rem' }}
                   title="Reset state back to initial synthetic demo"
                   aria-label="Reset demo data"
@@ -158,7 +160,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
 
               <Link
                 to="/profile/edit"
-                className="header-button"
+                className="header-button header-profile-link"
                 style={{ textDecoration: 'none' }}
               >
                 Profile
