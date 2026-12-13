@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, Link } from 'react-router-dom';
 import { CareerProvider, useCareer } from '../context/CareerContext';
 import { AppShell } from '../components/AppShell';
 
@@ -19,6 +19,9 @@ const AuthController: React.FC = () => {
       <button data-testid="test-signout-btn" onClick={() => signOut()}>
         Test Sign Out
       </button>
+      <Link to="/" data-testid="test-goto-landing">
+        Go Landing
+      </Link>
     </div>
   );
 };
@@ -121,17 +124,17 @@ describe('Navbar Profile Experience & Authentication States', () => {
       const headerScope = within(header);
 
       for (const internalLabel of [
-        'Overview',
+        'Dashboard',
         'Paths',
-        'Assessment',
         'Roadmap',
         'Practice',
+        'Assessment',
         'Resume Lab',
-        'Dashboard',
         'Settings',
       ]) {
         expect(headerScope.getByRole('link', { name: internalLabel })).toBeInTheDocument();
       }
+      expect(headerScope.queryByRole('link', { name: /^overview$/i })).not.toBeInTheDocument();
 
       expect(headerScope.getByRole('link', { name: /^profile$/i })).toBeInTheDocument();
       expect(headerScope.getByRole('button', { name: /sign in to careerai/i })).toBeInTheDocument();
@@ -153,6 +156,9 @@ describe('Navbar Profile Experience & Authentication States', () => {
       await waitFor(() => {
         expect(screen.getByTestId('auth-state').textContent).toBe('authenticated');
       });
+
+      // Return to Landing (/) to verify authenticated landing navbar behavior
+      fireEvent.click(screen.getByTestId('test-goto-landing'));
 
       // Auth buttons are replaced by profile trigger
       expect(screen.queryByRole('button', { name: /^log in$/i })).not.toBeInTheDocument();
@@ -287,6 +293,9 @@ describe('Navbar Profile Experience & Authentication States', () => {
       await waitFor(() => {
         expect(screen.getByTestId('auth-state').textContent).toBe('authenticated');
       });
+
+      // Return to Landing (/) so signing out restores Landing Log In / Sign Up buttons
+      fireEvent.click(screen.getByTestId('test-goto-landing'));
 
       // Open popover
       fireEvent.click(screen.getByTestId('navbar-profile-trigger'));

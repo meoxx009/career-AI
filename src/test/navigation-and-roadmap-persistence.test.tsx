@@ -13,7 +13,6 @@ import { CAREER_CATALOGUE } from '../data/careerCatalogue';
 import { STORAGE_KEY } from '../context/careerConstants';
 
 const EXPECTED_NAV_ORDER = [
-  'Overview',
   'Dashboard',
   'Paths',
   'Roadmap',
@@ -127,6 +126,7 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     const desktopNav = screen.getByRole('navigation', { name: /primary navigation/i });
     const desktopLabels = within(desktopNav).getAllByRole('link').map(el => el.textContent?.trim());
     expect(desktopLabels).toEqual(EXPECTED_NAV_ORDER);
+    expect(within(desktopNav).queryByRole('link', { name: /^overview$/i })).not.toBeInTheDocument();
 
     const dashboardLink = within(desktopNav).getByRole('link', { name: 'Dashboard' });
     expect(dashboardLink.className).toContain('active');
@@ -136,6 +136,7 @@ describe('Navigation Reorganization & Critical Path/Roadmap Persistence Audit (T
     const mobileNav = screen.getByRole('navigation', { name: /mobile primary navigation/i });
     const mobileLinks = within(mobileNav).getAllByRole('link').map(el => el.textContent?.trim());
     expect(mobileLinks.slice(0, EXPECTED_NAV_ORDER.length)).toEqual(EXPECTED_NAV_ORDER);
+    expect(within(mobileNav).queryByRole('link', { name: /^overview$/i })).not.toBeInTheDocument();
 
     // Public landing page must not expose internal navigation
     const landingRender = renderWorkflow('/');

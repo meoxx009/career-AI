@@ -39,7 +39,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
   }, [mobileMenuOpen]);
 
   const navLinks = [
-    { to: '/', label: 'Overview' },
     { to: '/dashboard', label: 'Dashboard' },
     { to: '/paths', label: 'Paths' },
     { to: '/roadmap', label: 'Roadmap' },
@@ -65,7 +64,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
       {/* Accessible Global Header */}
       <header className={`site-header shell${!isLanding && isDemoMode ? ' site-header--demo' : ''}`} role="banner">
         <div className="header-left">
-          <NavLink to="/" aria-label="CareerAI home">
+          <NavLink
+            to={isAuthenticated ? '/dashboard' : '/'}
+            aria-label="CareerAI home"
+          >
             <BrandMark />
           </NavLink>
 
@@ -395,7 +397,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
           <div>
             <h3 className="footer-col-heading">Explore</h3>
             <ul className="footer-links-list">
-              <li><Link to="/">Overview</Link></li>
+              <li><Link to="/">Home</Link></li>
               <li><Link to="/paths">Paths</Link></li>
               <li><Link to="/assessment">Assessment</Link></li>
               <li><Link to="/roadmap">Roadmap</Link></li>

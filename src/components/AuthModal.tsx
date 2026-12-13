@@ -163,8 +163,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const res = await signUp(email, password);
       setLoading(false);
       if (res.success) {
-        setSuccessMsg('Account created successfully! Check your email to confirm or sign in.');
-        setMode('signin');
+        if (res.requiresConfirmation) {
+          setSuccessMsg('Account created successfully! Check your email to confirm or sign in.');
+          setMode('signin');
+        } else {
+          showToast('Account created successfully. Welcome to CareerAI!');
+          onClose();
+        }
       } else {
         setErrorMsg(res.error || 'Failed to create account.');
       }

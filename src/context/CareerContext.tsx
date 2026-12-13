@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { UNSAFE_NavigationContext, UNSAFE_LocationContext } from 'react-router-dom';
 import type {
   UserProfile,
   RoadmapTask,
@@ -107,7 +108,7 @@ interface CareerContextType {
   isHydratingUserData: boolean;
   authStatus: AuthStatus;
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
-  signUp: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  signUp: (email: string, password: string) => Promise<{ success: boolean; error?: string; requiresConfirmation?: boolean }>;
   signInWithGoogle: () => Promise<{ success: boolean; error?: string }>;
   signInAsLocalGuest: (displayName?: string) => void;
   signOut: () => Promise<void>;
@@ -147,6 +148,19 @@ import {
 } from './careerConstants';
 
 export const CareerContext = createContext<CareerContextType | undefined>(undefined);
+
+/**
+ * Validates that a post-authentication redirect path is a safe same-origin internal route.
+ * Rejects empty strings, protocol-relative URLs (//evil.com), and external schemes.
+ */
+function sanitizeInternalRoute(route: string | null | undefined): string | null {
+  if (!route || typeof route !== 'string') return null;
+  const trimmed = route.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('://')) {
+    return null;
+  }
+  return trimmed;
+}
 
 /**
  * Detects whether the current navigation is an OAuth callback, password recovery,
@@ -352,6 +366,23 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   const lastHydratedUserIdRef = useRef<string | null>(null);
   const inFlightHydrationUserIdRef = useRef<string | null>(null);
   const roleSelectionEpochRef = useRef<number>(0);
+  const authRedirectHandledUserRef = useRef<string | null>(null);
+
+  const navigationCtx = useContext(UNSAFE_NavigationContext);
+  const locationCtx = useContext(UNSAFE_LocationContext);
+  const routerNavigatorRef = useRef(navigationCtx?.navigator ?? null);
+  const currentPathname =
+    locationCtx?.location?.pathname ??
+    (typeof window !== 'undefined' ? window.location.pathname : '/');
+  const locationPathnameRef = useRef<string>(currentPathname);
+
+  useEffect(() => {
+    routerNavigatorRef.current = navigationCtx?.navigator ?? null;
+  }, [navigationCtx]);
+
+  useEffect(() => {
+    locationPathnameRef.current = currentPathname;
+  }, [currentPathname]);
 
   const profileRef = useRef<UserProfile>(profile);
   const roadmapTasksRef = useRef<RoadmapTask[]>(roadmapTasks);
@@ -377,23 +408,69 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   const authLoading = authStatus === 'initializing';
   const isSupabaseAvailable = isSupabaseConfigured();
 
-  const resumeIntendedNavigation = useCallback(() => {
-    try {
-      const target = sessionStorage.getItem('career_ai_intended_navigation');
-      if (target) {
-        sessionStorage.removeItem('career_ai_intended_navigation');
-        if (typeof window !== 'undefined' && window.location.pathname !== target) {
-          try {
-            window.location.assign(target);
-          } catch {
-            // In jsdom or testing environment, navigation to another document is not implemented
-          }
-        }
+  const navigateToInternalRoute = useCallback((destination: string) => {
+    const safeDestination = sanitizeInternalRoute(destination);
+    if (!safeDestination) return;
+
+    const currentPath =
+      locationPathnameRef.current ||
+      (typeof window !== 'undefined' ? window.location.pathname : '/');
+    if (currentPath === safeDestination) return;
+
+    const navigator = routerNavigatorRef.current;
+    if (navigator) {
+      locationPathnameRef.current = safeDestination;
+      navigator.push(safeDestination);
+      return;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.location.assign(safeDestination);
+      } catch {
+        // In jsdom or testing environment without router, navigation to another document is not implemented
       }
-    } catch {
-      // ignore
     }
   }, []);
+
+  const resumeIntendedNavigation = useCallback(
+    (options?: { fallbackToDashboard?: boolean; userId?: string }) => {
+      try {
+        const userKey = options?.userId ?? activeUserIdRef.current ?? '__anon_auth__';
+        const rawTarget = sessionStorage.getItem('career_ai_intended_navigation');
+        const safeTarget = sanitizeInternalRoute(rawTarget);
+        if (rawTarget !== null) {
+          sessionStorage.removeItem('career_ai_intended_navigation');
+        }
+
+        const currentPath =
+          locationPathnameRef.current ||
+          (typeof window !== 'undefined' ? window.location.pathname : '/');
+
+        let destination: string | null = null;
+        if (safeTarget && (safeTarget !== '/' || !options?.fallbackToDashboard)) {
+          destination = safeTarget;
+        } else if (options?.fallbackToDashboard && currentPath === '/') {
+          destination = '/dashboard';
+        }
+
+        if (!destination || currentPath === destination) {
+          authRedirectHandledUserRef.current = userKey;
+          return;
+        }
+
+        // Prevent duplicate competing redirects for the same authenticated session transition
+        if (authRedirectHandledUserRef.current === userKey) {
+          return;
+        }
+        authRedirectHandledUserRef.current = userKey;
+        navigateToInternalRoute(destination);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [navigateToInternalRoute]
+  );
 
   // Load authenticated user data across all repositories with stale request protection
   const loadUserData = useCallback(async (userId: string, metadata?: Record<string, unknown>) => {
@@ -618,6 +695,9 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         setUser({ id: session.user.id, email: session.user.email });
         setAuthStatus('authenticated');
         activeUserIdRef.current = session.user.id;
+        if (isCallback) {
+          resumeIntendedNavigation({ fallbackToDashboard: true, userId: session.user.id });
+        }
         // Background load user data without blocking session resolution or causing race conditions
         setTimeout(() => {
           loadUserData(session.user.id, session.user.user_metadata as Record<string, unknown> | undefined);
@@ -651,7 +731,9 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         setAuthStatus('authenticated');
         activeUserIdRef.current = session.user.id;
         setIsAuthModalOpen(false);
-        resumeIntendedNavigation();
+        if (event === 'SIGNED_IN') {
+          resumeIntendedNavigation({ fallbackToDashboard: true, userId: session.user.id });
+        }
         // Skip redundant re-hydration on token refresh / tab visibility return
         if (!alreadyActiveAndHydrated) {
           setTimeout(() => {
@@ -664,6 +746,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         activeUserIdRef.current = null;
         lastHydratedUserIdRef.current = null;
         inFlightHydrationUserIdRef.current = null;
+        authRedirectHandledUserRef.current = null;
         if (event === 'SIGNED_OUT') {
           roleSelectionEpochRef.current += 1;
           profileRef.current = EMPTY_PROFILE;
@@ -1469,6 +1552,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       if (isTestEnv) {
         const localId = 'local-user-' + email.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
         const newUser = { id: localId, email };
+        authRedirectHandledUserRef.current = null;
         setUser(newUser);
         setAuthStatus('authenticated');
         activeUserIdRef.current = localId;
@@ -1480,7 +1564,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
-        resumeIntendedNavigation();
+        resumeIntendedNavigation({ fallbackToDashboard: true, userId: localId });
         return { success: true };
       }
 
@@ -1492,6 +1576,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
+      authRedirectHandledUserRef.current = null;
       const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) {
         setPersistenceStatus('failed');
@@ -1510,7 +1595,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
-        resumeIntendedNavigation();
+        resumeIntendedNavigation({ fallbackToDashboard: true, userId: data.user.id });
         return { success: true };
       }
       setPersistenceStatus('failed');
@@ -1521,13 +1606,17 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const signUp = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
+  const signUp = async (
+    email: string,
+    password: string
+  ): Promise<{ success: boolean; error?: string; requiresConfirmation?: boolean }> => {
     setPersistenceStatus('saving');
     if (!supabase || !isSupabaseAvailable) {
       const isTestEnv = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
       if (isTestEnv) {
         const localId = 'local-user-' + email.toLowerCase().replace(/[^a-zA-Z0-9]/g, '_');
         const newUser = { id: localId, email };
+        authRedirectHandledUserRef.current = null;
         setUser(newUser);
         setAuthStatus('authenticated');
         activeUserIdRef.current = localId;
@@ -1539,8 +1628,8 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
-        resumeIntendedNavigation();
-        return { success: true };
+        resumeIntendedNavigation({ fallbackToDashboard: true, userId: localId });
+        return { success: true, requiresConfirmation: false };
       }
 
       setPersistenceStatus('failed');
@@ -1551,12 +1640,24 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
-      const { data, error } = await supabase.auth.signUp({ email, password });
+      authRedirectHandledUserRef.current = null;
+      const emailRedirectOrigin =
+        typeof window !== 'undefined' ? window.location.origin : '';
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        ...(emailRedirectOrigin
+          ? { options: { emailRedirectTo: `${emailRedirectOrigin}/dashboard` } }
+          : {}),
+      });
       if (error) {
         setPersistenceStatus('failed');
         return { success: false, error: error.message };
       }
-      if (data.user) {
+
+      // Only treat signup as authenticated when Supabase returns an active session.
+      // When email confirmation is required, data.session is null and user must verify first.
+      if (data.user && data.session) {
         const newUser = { id: data.user.id, email: data.user.email };
         setUser(newUser);
         setAuthStatus('authenticated');
@@ -1568,10 +1669,13 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
           // ignore
         }
         setIsAuthModalOpen(false);
-        resumeIntendedNavigation();
+        setPersistenceStatus('saved');
+        resumeIntendedNavigation({ fallbackToDashboard: true, userId: data.user.id });
+        return { success: true, requiresConfirmation: false };
       }
+
       setPersistenceStatus('saved');
-      return { success: true };
+      return { success: true, requiresConfirmation: true };
     } catch (err) {
       setPersistenceStatus('failed');
       return { success: false, error: String(err) };
@@ -1588,10 +1692,30 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
 
     try {
+      authRedirectHandledUserRef.current = null;
+      const currentPath =
+        locationPathnameRef.current ||
+        (typeof window !== 'undefined' ? window.location.pathname : '/');
+      let storedIntended: string | null = null;
+      try {
+        storedIntended = sanitizeInternalRoute(sessionStorage.getItem('career_ai_intended_navigation'));
+      } catch {
+        // ignore
+      }
+      const oauthTargetPath =
+        (storedIntended && storedIntended !== '/' ? storedIntended : null) ||
+        (currentPath && currentPath !== '/' ? sanitizeInternalRoute(currentPath) : null) ||
+        '/dashboard';
+      try {
+        sessionStorage.setItem('career_ai_intended_navigation', oauthTargetPath);
+      } catch {
+        // ignore
+      }
+
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: `${window.location.origin}/`,
+          redirectTo: `${window.location.origin}${oauthTargetPath}`,
           queryParams: {
             access_type: 'offline',
             prompt: 'select_account',
@@ -1640,6 +1764,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     activeUserIdRef.current = null;
     lastHydratedUserIdRef.current = null;
     inFlightHydrationUserIdRef.current = null;
+    authRedirectHandledUserRef.current = null;
     try {
       // Remember dismissal so sign-out restores Sign In without an immediate repetitive popup loop
       sessionStorage.setItem('career_ai_auth_prompt_dismissed', 'true');

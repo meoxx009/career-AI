@@ -396,6 +396,9 @@ Do not call a check passed until it actually runs in the project folder.
   1. **Ambient Glow Containment**: Wrapped `.ambient-top` and `.ambient-bottom` inside `.ambient-layer` within `.app-container` (`position: relative; min-height: 100vh; overflow-x: clip;`), and updated `body` to `overflow-x: clip;` in `src/styles/globals.css` so off-viewport ambient blooms never expand root `documentElement.scrollWidth` while preserving sticky positioning and visual glow.
   2. **Desktop & Mobile Navbar Alignment**: Added `.header-actions`, `.site-header--demo`, `white-space: nowrap`, `flex-shrink: 0`, and responsive spacing (`max-width: 1180px` / `800px` / `650px`) in `src/components/AppShell.tsx` and `src/styles/globals.css` so desktop nav items never wrap (`1024px`–`1920px`) and mobile headers in Demo Mode do not overflow `360px`–`430px` viewports (preserving `Profile` and `Reset Demo Data` in `#mobile-nav-dialog`).
   3. **Verification**: Added `TEST K` to `src/test/navigation-and-roadmap-persistence.test.tsx`.
+- **Authenticated Overview Removal & Post-Auth Dashboard Routing ✅**:
+  1. **7-Entry Navigation**: Removed `{ to: '/', label: 'Overview' }` from `navLinks` in `src/components/AppShell.tsx` (affecting desktop and mobile navigation identically), leaving `Dashboard, Paths, Roadmap, Practice, Assessment, Resume Lab, Settings`. Updated the shared footer public link label to `Home` (`/`) and kept the public Landing Page intact at `/`.
+  2. **Brand & Post-Auth Routing**: Updated BrandMark `<NavLink>` in `AppShell.tsx` to route authenticated users to `/dashboard` while keeping `/` for public/guest visitors. Updated `CareerContext.tsx` and `AuthModal.tsx` to use Router navigation (`UNSAFE_NavigationContext` + `UNSAFE_LocationContext`), validate safe same-origin routes, direct email/OAuth logins & session-confirmed signups to `/dashboard` by default (preserving `career_ai_intended_navigation`), prevent premature authentication/redirects when Supabase requires email confirmation (`data.session === null`), and deduplicate competing auth redirects.
 
 ## Next concrete step
 
@@ -406,5 +409,4 @@ Do not call a check passed until it actually runs in the project folder.
 1. **Supabase Auth Administrative Deletion (P1 Known Gap)**: Self-serve account purge wipes all application database rows (`profiles`, `assessment_attempts`, `observations`, `roadmaps`, `interviews`), while permanent deletion of `auth.users` identity records requires an administrative service-role edge function. This boundary is visibly communicated in `/settings`.
 2. **Production Database Migration Execution**: SQL migrations `0002` through `0006` are authored in `supabase/migrations/`. The frontend is designed to be fully resilient with dual-layer fallback even before SQL migrations are run on the remote Supabase project.
 3. **Production Hosting**: Vercel production deployment connected to `main` branch.
-4. **Overview Route Mapping**: In `src/App.tsx`, `Overview` (`/`) currently renders `Landing.tsx` (no separate authenticated Overview page exists in the router).
 
