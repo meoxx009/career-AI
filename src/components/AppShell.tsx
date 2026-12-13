@@ -68,7 +68,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
       </div>
 
       {/* Accessible Global Header */}
-      <header className={`site-header shell${!isLanding && isDemoMode ? ' site-header--demo' : ''}`} role="banner">
+      <header
+        className={`site-header shell${!isLanding ? ' site-header--sticky' : ''}${!isLanding && isDemoMode ? ' site-header--demo' : ''}`}
+        role="banner"
+      >
         <div className="header-left">
           <NavLink
             to={isAuthenticated ? '/dashboard' : '/'}

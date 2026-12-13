@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, Link } from 'react-router-dom';
 import { CareerProvider, useCareer } from '../context/CareerContext';
@@ -331,6 +333,68 @@ describe('Navbar Profile Experience & Authentication States', () => {
       fireEvent.keyDown(window, { key: 'Escape' });
 
       expect(screen.queryByRole('dialog', { name: /account details and settings/i })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('E. Sticky Authenticated / Internal Header Scoping & Layering', () => {
+    it('applies site-header--sticky on internal routes and keeps nav order & active route intact', () => {
+      render(
+        <MemoryRouter initialEntries={['/roadmap']}>
+          <CareerProvider>
+            <AppShell>
+              <Routes>
+                <Route path="/dashboard" element={<h1>Dashboard</h1>} />
+                <Route path="/paths" element={<h1>Paths</h1>} />
+                <Route path="/roadmap" element={<h1>Roadmap</h1>} />
+                <Route path="/practice" element={<h1>Practice</h1>} />
+                <Route path="/assessment" element={<h1>Assessment</h1>} />
+                <Route path="/resume" element={<h1>Resume Lab</h1>} />
+                <Route path="/settings" element={<h1>Settings</h1>} />
+              </Routes>
+            </AppShell>
+          </CareerProvider>
+        </MemoryRouter>
+      );
+
+      const header = screen.getByRole('banner');
+      expect(header.className).toContain('site-header');
+      expect(header.className).toContain('site-header--sticky');
+
+      const nav = within(header).getByRole('navigation', { name: /primary navigation/i });
+      const links = within(nav).getAllByRole('link');
+      expect(links.map((link) => link.textContent)).toEqual([
+        'Dashboard',
+        'Paths',
+        'Roadmap',
+        'Practice',
+        'Assessment',
+        'Resume Lab',
+        'Settings',
+      ]);
+      expect(within(nav).getByRole('link', { name: 'Roadmap' }).className).toContain('active');
+    });
+
+    it('does not apply site-header--sticky on public landing route (/)', () => {
+      renderAppWithShell('/');
+
+      const header = screen.getByRole('banner');
+      expect(header.className).toContain('site-header');
+      expect(header.className).not.toContain('site-header--sticky');
+    });
+
+    it('keeps mobile drawer openable and layered above sticky header in CSS', () => {
+      renderAppWithShell('/dashboard');
+
+      const menuBtn = screen.getByRole('button', { name: /open navigation menu/i });
+      fireEvent.click(menuBtn);
+      expect(screen.getByRole('dialog', { name: /mobile navigation/i })).toBeInTheDocument();
+
+      const css = readFileSync(resolve(process.cwd(), 'src/styles/globals.css'), 'utf8');
+      expect(css).toMatch(/\.site-header--sticky\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*z-index:\s*50;/s);
+      expect(css).toMatch(/\.mobile-nav-backdrop\s*\{[^}]*z-index:\s*998;/s);
+      expect(css).toMatch(/\.mobile-nav-drawer\s*\{[^}]*z-index:\s*999;/s);
+      expect(css).toMatch(/\.policy-modal-backdrop\s*\{[^}]*z-index:\s*1100;/s);
+      expect(css).toMatch(/\.toast\s*\{[^}]*z-index:\s*100;/s);
     });
   });
 });
