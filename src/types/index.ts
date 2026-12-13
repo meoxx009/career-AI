@@ -42,6 +42,7 @@ export interface UserProfile {
   expectedGraduationYear?: string;
   branch: string;
   studyYear: string;
+  learningStatus?: string;
   hoursPerWeek: number;
   preferredRoles: string[]; // slugs or role IDs
   preferredRoleIds?: number[];

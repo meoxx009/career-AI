@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { useCareer } from '../context/CareerContext';
 import { CAREER_CATALOGUE, getCareerPathById } from '../data/careerCatalogue';
 import {
@@ -7,6 +7,7 @@ import {
   getQuestionContext,
 } from '../lib/interviewEvaluator';
 import { RoleSelector } from '../components/RoleSelector';
+import { AIConsentBanner } from '../components/AIConsentBanner';
 import type { InterviewFeedbackResult } from '../types';
 import {
   DisplayHeading,
@@ -62,6 +63,7 @@ export const Practice: React.FC = () => {
     setAiMode,
     evaluateInterviewWithAI,
     consentGiven,
+    setConsentGiven,
   } = useCareer();
 
   // Active career path from the shared 33-role catalogue
@@ -82,11 +84,18 @@ export const Practice: React.FC = () => {
     return match || roleQuestions[0];
   }, [roleQuestions, selectedQuestionId]);
 
+  const currentQuestionIdRef = useRef(currentQ.id);
+  useEffect(() => {
+    currentQuestionIdRef.current = currentQ.id;
+  }, [currentQ.id]);
+
   const contextMeta = useMemo(() => getQuestionContext(currentQ), [currentQ]);
 
   const [answerText, setAnswerText] = useState('');
   const [feedback, setFeedback] = useState<InterviewFeedbackResult | null>(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
+  const [evaluatingMode, setEvaluatingMode] = useState<'deterministic' | 'ai' | null>(null);
+  const [showConsentPrompt, setShowConsentPrompt] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ message: string; canRetry: boolean } | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [lastSavedTimestamp, setLastSavedTimestamp] = useState<string | null>(null);
@@ -102,68 +111,94 @@ export const Practice: React.FC = () => {
     return interviewHistory.filter(s => s.questionId === currentQ.id);
   }, [interviewHistory, currentQ.id]);
 
-  const handleEvaluate = async () => {
+  const runDeterministicEvaluation = () => {
+    setShowConsentPrompt(false);
     setIsEvaluating(true);
+    setEvaluatingMode('deterministic');
     setAiNotice(null);
     try {
-      if (aiMode === 'ai') {
-        if (!consentGiven) {
-          showToast('External AI requires privacy consent in Settings. Switched to deterministic mode.');
-          const result = evaluateInterviewAnswer(currentQ, answerText);
-          setFeedback(result);
-          return;
-        }
-
-        const aiRes = await evaluateInterviewWithAI({
-          questionId: currentQ.id,
-          questionPrompt: currentQ.prompt,
-          answerText,
-          rubricKeys: currentQ.rubric_points,
-          rubricVersion: currentQ.version || '1.0',
-          consent: true,
-        });
-
-        const detResult = evaluateInterviewAnswer(currentQ, answerText);
-
-        const mergedResult: InterviewFeedbackResult = {
-          ...detResult,
-          strengths: aiRes.data.strengths.length > 0 ? aiRes.data.strengths : detResult.strengths,
-          missingPoints: aiRes.data.gaps.length > 0 ? aiRes.data.gaps : detResult.missingPoints,
-          nextAction: aiRes.data.nextAction || detResult.nextAction,
-          isAiGenerated: true,
-          confidence: aiRes.data.confidence,
-          caveat: aiRes.data.caveat || detResult.caveat,
-        };
-
-        setFeedback(mergedResult);
-
-        if (aiRes.error) {
-          setAiNotice({
-            message: aiRes.error.userNotice,
-            canRetry: aiRes.error.canRetry,
-          });
-          showToast(aiRes.error.userNotice);
-        } else {
-          showToast('AI rubric evaluation complete — review before using.');
-        }
-      } else {
-        const result = evaluateInterviewAnswer(currentQ, answerText);
-        setFeedback(result);
-        if (answerText.trim().length === 0) {
-          showToast('Empty answer evaluated against rubric criteria.');
-        } else {
-          showToast('Deterministic rubric check complete.');
-        }
-      }
-    } catch {
-      setAiNotice({
-        message: 'AI assistant service encountered an issue. Switched to deterministic mode. Your draft text is preserved.',
-        canRetry: true,
-      });
       const result = evaluateInterviewAnswer(currentQ, answerText);
       setFeedback(result);
+      if (answerText.trim().length === 0) {
+        showToast('Empty answer evaluated against rubric criteria.');
+      } else {
+        showToast('Deterministic rubric check complete.');
+      }
     } finally {
       setIsEvaluating(false);
+      setEvaluatingMode(null);
+    }
+  };
+
+  const runAIEvaluation = async (overrideConsent = consentGiven) => {
+    if (!overrideConsent) {
+      setShowConsentPrompt(true);
+      return;
+    }
+    setShowConsentPrompt(false);
+    setIsEvaluating(true);
+    setEvaluatingMode('ai');
+    setAiNotice(null);
+    const targetQId = currentQ.id;
+
+    try {
+      const detResult = evaluateInterviewAnswer(currentQ, answerText);
+
+      const aiRes = await evaluateInterviewWithAI({
+        questionId: currentQ.id,
+        questionPrompt: currentQ.prompt,
+        answerText,
+        rubricKeys: currentQ.rubric_points,
+        rubricVersion: currentQ.version || '1.0',
+        consent: true,
+      });
+
+      // Discard stale responses if user switched questions during in-flight evaluation
+      if (currentQuestionIdRef.current !== targetQId) {
+        return;
+      }
+
+      const isRealAi = aiRes.data.mode === 'ai' && !aiRes.usedFallback;
+
+      const mergedResult: InterviewFeedbackResult = {
+        ...detResult,
+        strengths: aiRes.data.strengths.length > 0 ? aiRes.data.strengths : detResult.strengths,
+        missingPoints: aiRes.data.gaps.length > 0 ? aiRes.data.gaps : detResult.missingPoints,
+        nextAction: aiRes.data.nextAction || detResult.nextAction,
+        isAiGenerated: isRealAi,
+        confidence: aiRes.data.confidence,
+        caveat: aiRes.data.caveat || detResult.caveat,
+      };
+
+      setFeedback(mergedResult);
+
+      if (aiRes.error) {
+        setAiNotice({
+          message: aiRes.error.userNotice,
+          canRetry: aiRes.error.canRetry,
+        });
+        showToast(aiRes.error.userNotice);
+      } else if (!isRealAi) {
+        setAiNotice({
+          message: 'External AI was unavailable or offline. Showing deterministic rubric feedback.',
+          canRetry: true,
+        });
+        showToast('Deterministic rubric check complete (offline fallback).');
+      } else {
+        showToast('AI coaching evaluation complete — review before using.');
+      }
+    } catch {
+      if (currentQuestionIdRef.current === targetQId) {
+        setAiNotice({
+          message: 'AI assistant service encountered an issue. Switched to deterministic mode. Your draft text is preserved.',
+          canRetry: true,
+        });
+        const result = evaluateInterviewAnswer(currentQ, answerText);
+        setFeedback(result);
+      }
+    } finally {
+      setIsEvaluating(false);
+      setEvaluatingMode(null);
     }
   };
 
@@ -547,7 +582,10 @@ export const Practice: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setAiMode('ai')}
+                onClick={() => {
+                  setAiMode('ai');
+                  setConsentGiven(true);
+                }}
                 style={{
                   flex: 1,
                   padding: '8px 12px',
@@ -569,6 +607,28 @@ export const Practice: React.FC = () => {
                 AI Practice Feedback (Optional)
               </button>
             </div>
+
+            {/* Inline AI consent prompt */}
+            {showConsentPrompt && (
+              <div style={{ marginTop: '12px', marginBottom: '12px' }}>
+                <AIConsentBanner
+                  featureName="AI Coaching"
+                  dataDescription="Sends question prompt, rubric criteria keys, and your written draft answer. No microphone, webcam, biometric data, or identity credentials are ever collected or sent."
+                  onGrantConsent={() => {
+                    setConsentGiven(true);
+                    setShowConsentPrompt(false);
+                    runAIEvaluation(true);
+                  }}
+                  onUseDeterministic={() => {
+                    setShowConsentPrompt(false);
+                    runDeterministicEvaluation();
+                  }}
+                  onCancel={() => {
+                    setShowConsentPrompt(false);
+                  }}
+                />
+              </div>
+            )}
 
             {/* Inline AI notice with calm message and retry */}
             {aiNotice && (
@@ -596,7 +656,7 @@ export const Practice: React.FC = () => {
                 {aiNotice.canRetry && (
                   <button
                     type="button"
-                    onClick={handleEvaluate}
+                    onClick={() => runAIEvaluation()}
                     className="button-text"
                     style={{ fontSize: '0.74rem', color: 'var(--color-tangerine)', fontWeight: 700, flexShrink: 0 }}
                   >
@@ -609,16 +669,26 @@ export const Practice: React.FC = () => {
             {/* Evaluation & Save Buttons */}
             <div style={{ marginTop: '14px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <PrimaryButton
-                onClick={handleEvaluate}
+                onClick={runDeterministicEvaluation}
                 disabled={isEvaluating}
-                style={{ flex: 1, minWidth: '180px' }}
+                style={{ flex: 1, minWidth: '170px' }}
+                aria-label="Evaluate Answer (Rubric) — Evaluate with Deterministic Rubric"
               >
-                {isEvaluating
+                {isEvaluating && evaluatingMode === 'deterministic'
                   ? 'Evaluating Rubric...'
-                  : aiMode === 'ai'
-                  ? 'Evaluate with AI Rubric ↗'
-                  : 'Evaluate with Deterministic Rubric ↗'}
+                  : 'Evaluate with Deterministic Rubric'}
               </PrimaryButton>
+              <SecondaryButton
+                onClick={() => runAIEvaluation()}
+                disabled={isEvaluating}
+                icon={<Sparkles size={14} color="var(--color-tangerine)" />}
+                style={{ flex: 1, minWidth: '170px' }}
+                aria-label="Coach with AI ↗ (Evaluate with AI Rubric)"
+              >
+                {isEvaluating && evaluatingMode === 'ai'
+                  ? 'Coaching with AI...'
+                  : 'Coach with AI ↗ (Evaluate with AI Rubric)'}
+              </SecondaryButton>
               <SecondaryButton
                 onClick={handleSaveToHistory}
                 disabled={!answerText.trim() || saveStatus === 'saving'}
@@ -731,7 +801,7 @@ export const Practice: React.FC = () => {
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
                     <Eyebrow text="RUBRIC CHECKLIST EVALUATION" />
-                    {feedback.isAiGenerated && (
+                    {feedback.isAiGenerated ? (
                       <span
                         style={{
                           background: 'rgba(255, 109, 31, 0.15)',
@@ -749,6 +819,20 @@ export const Practice: React.FC = () => {
                         <Sparkles size={11} aria-hidden="true" />
                         AI suggestion — review before using
                       </span>
+                    ) : (
+                      <span
+                        style={{
+                          background: 'rgba(34, 34, 34, 0.08)',
+                          color: 'var(--color-ink)',
+                          border: '1px solid var(--color-line-dark)',
+                          fontSize: '0.70rem',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: 'var(--radius-pill)',
+                        }}
+                      >
+                        Deterministic Rubric Check
+                      </span>
                     )}
                   </div>
                   <h3 style={{ margin: 0, color: 'var(--color-ink)', fontSize: '1.35rem' }}>
@@ -765,7 +849,7 @@ export const Practice: React.FC = () => {
                 </div>
               </div>
 
-              {/* Mandatory Caveat Banner */}
+              {/* Mandatory Technical Criteria Notice */}
               <div
                 style={{
                   background: 'rgba(34, 34, 34, 0.06)',
@@ -778,8 +862,8 @@ export const Practice: React.FC = () => {
                   lineHeight: 1.5,
                 }}
               >
-                <strong>Evaluation Notice: </strong>
-                {feedback.caveat}
+                <strong>Technical Criteria Notice: </strong>
+                {feedback.caveat || 'Deterministic engineering rubric evaluation. CareerAI measures text structure and engineering concepts only; zero personality, vocal, or hiring predictions.'}
               </div>
 
               {/* Structured Rubric Checklist */}

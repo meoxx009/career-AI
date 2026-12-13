@@ -29,6 +29,7 @@ import {
   ScoreMeter,
   ErrorState,
 } from '../components/DesignSystem';
+import { AIConsentBanner } from '../components/AIConsentBanner';
 import { ArrowLeft, ArrowRight, CheckCircle2, AlertTriangle, HelpCircle, Compass, Sparkles, AlertCircle } from 'lucide-react';
 
 export const RoleDetail: React.FC = () => {
@@ -41,14 +42,20 @@ export const RoleDetail: React.FC = () => {
     showToast,
     explainRoleWithAI,
     consentGiven,
+    setConsentGiven,
   } = useCareer();
 
   const [aiExplanation, setAiExplanation] = useState<RoleExplanationOutput | null>(null);
   const [isExplaining, setIsExplaining] = useState(false);
   const [aiNotice, setAiNotice] = useState<{ message: string; canRetry: boolean } | null>(null);
+  const [showConsentPrompt, setShowConsentPrompt] = useState(false);
 
   const careerPath = roleSlug ? getCareerPathBySlug(roleSlug) : undefined;
   const role = (roleSlug ? ROLES_BY_SLUG.get(roleSlug) : undefined) || (careerPath ? asCareerRole(careerPath) : undefined);
+  const activeRoleRef = React.useRef(role?.id);
+  React.useEffect(() => {
+    activeRoleRef.current = role?.id;
+  }, [role?.id]);
 
   const gapAnalysis = React.useMemo(() => {
     if (!careerPath) return null;
@@ -153,17 +160,23 @@ export const RoleDetail: React.FC = () => {
     return b.importance - a.importance;
   });
 
-  const handleAdoptRole = () => {
-    setSelectedRoleId(role.id);
-    showToast(`Adopted ${role.name}. Opening custom roadmap.`);
+  const handleAdoptRole = async () => {
+    const saved = await setSelectedRoleId(role.id);
+    if (saved) {
+      showToast(`Adopted ${role.name}. Opening custom roadmap.`);
+    } else {
+      showToast(`Opened ${role.name} roadmap locally; cloud sync failed and can be retried.`);
+    }
     navigate('/roadmap');
   };
 
-  const handleExplainAlignment = async () => {
-    if (!consentGiven) {
-      showToast('External AI requires privacy consent in Settings. Displaying deterministic breakdown.');
+  const handleExplainAlignment = async (forceConsent?: boolean) => {
+    const effectiveConsent = forceConsent ?? consentGiven;
+    if (!effectiveConsent) {
+      setShowConsentPrompt(true);
       return;
     }
+    const requestedRoleId = role.id;
     setIsExplaining(true);
     setAiNotice(null);
     try {
@@ -188,6 +201,11 @@ export const RoleDetail: React.FC = () => {
         consent: true,
       });
 
+      // Stale role check: ignore response if user navigated to a different role
+      if (activeRoleRef.current !== requestedRoleId) {
+        return;
+      }
+
       setAiExplanation(res.data);
       if (res.error) {
         setAiNotice({
@@ -196,15 +214,19 @@ export const RoleDetail: React.FC = () => {
         });
         showToast(res.error.userNotice);
       } else {
-        showToast('AI role alignment explanation generated.');
+        showToast(res.data.mode === 'ai' && !res.data.usedFallback ? 'AI direction explanation ready.' : 'Direction explanation ready.');
       }
     } catch {
-      setAiNotice({
-        message: 'AI assistant service encountered an issue. Switched to deterministic breakdown.',
-        canRetry: true,
-      });
+      if (activeRoleRef.current === requestedRoleId) {
+        setAiNotice({
+          message: 'AI assistant service encountered an issue. Switched to deterministic breakdown.',
+          canRetry: true,
+        });
+      }
     } finally {
-      setIsExplaining(false);
+      if (activeRoleRef.current === requestedRoleId) {
+        setIsExplaining(false);
+      }
     }
   };
 
@@ -295,11 +317,12 @@ export const RoleDetail: React.FC = () => {
 
           <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
             <SecondaryButton
-              onClick={handleExplainAlignment}
+              onClick={() => handleExplainAlignment()}
               disabled={isExplaining}
               icon={<Sparkles size={14} />}
+              aria-label="Explain this direction (Explain Alignment with AI)"
             >
-              {isExplaining ? 'Analyzing Alignment...' : 'Explain Alignment with AI ↗'}
+              {isExplaining ? 'Analyzing Direction...' : 'Explain this direction (Explain Alignment with AI)'}
             </SecondaryButton>
             <PrimaryButton onClick={handleAdoptRole} icon={<ArrowRight size={15} />}>
               {isSelected ? 'View Roadmap ↗' : 'Set as Active Target Path ↗'}
@@ -307,6 +330,24 @@ export const RoleDetail: React.FC = () => {
           </div>
         </div>
       </LinenCard>
+
+      {/* Informed AI Consent Banner when needed */}
+      {showConsentPrompt && (
+        <AIConsentBanner
+          featureName={`Direction Explanation for ${role.name}`}
+          dataDescription="role title, requirement gaps, and weekly hours budget"
+          onGrantConsent={() => {
+            setConsentGiven(true);
+            setShowConsentPrompt(false);
+            handleExplainAlignment(true);
+          }}
+          onUseDeterministic={() => {
+            setShowConsentPrompt(false);
+            handleExplainAlignment(false);
+          }}
+          onCancel={() => setShowConsentPrompt(false)}
+        />
+      )}
 
       {/* Inline AI notice with calm message and retry */}
       {aiNotice && (
@@ -333,7 +374,7 @@ export const RoleDetail: React.FC = () => {
           {aiNotice.canRetry && (
             <button
               type="button"
-              onClick={handleExplainAlignment}
+              onClick={() => handleExplainAlignment()}
               className="button-text"
               style={{ fontSize: '0.76rem', color: 'var(--color-tangerine)', fontWeight: 700, flexShrink: 0 }}
             >
@@ -350,9 +391,9 @@ export const RoleDetail: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <span
                 style={{
-                  background: 'rgba(255, 109, 31, 0.15)',
-                  color: 'var(--color-tangerine)',
-                  border: '1px solid var(--color-tangerine)',
+                  background: aiExplanation.mode === 'ai' && !aiExplanation.usedFallback ? 'rgba(255, 109, 31, 0.15)' : 'rgba(250, 243, 225, 0.10)',
+                  color: aiExplanation.mode === 'ai' && !aiExplanation.usedFallback ? 'var(--color-tangerine)' : 'var(--color-cotton)',
+                  border: aiExplanation.mode === 'ai' && !aiExplanation.usedFallback ? '1px solid var(--color-tangerine)' : '1px solid var(--color-line-dark)',
                   fontSize: '0.72rem',
                   fontWeight: 700,
                   padding: '3px 10px',
@@ -363,7 +404,7 @@ export const RoleDetail: React.FC = () => {
                 }}
               >
                 <Sparkles size={11} aria-hidden="true" />
-                AI suggestion — review before using
+                {aiExplanation.mode === 'ai' && !aiExplanation.usedFallback ? 'AI suggestion — review before using' : 'Deterministic Checklist / Fallback'}
               </span>
               <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-light)' }}>
                 Deterministic score preserved: <strong>{explanation.alignment ?? 'N/A'}%</strong>
@@ -378,7 +419,7 @@ export const RoleDetail: React.FC = () => {
             Why This Role May Fit
           </h3>
           <ul style={{ margin: '0 0 18px', paddingLeft: '20px', color: 'var(--color-muted-light)', fontSize: '0.86rem', lineHeight: 1.6 }}>
-            {aiExplanation.whyItMayFit.map((pt, i) => (
+            {(aiExplanation.whyItMayFit || []).map((pt, i) => (
               <li key={i}>{pt}</li>
             ))}
           </ul>
@@ -389,7 +430,7 @@ export const RoleDetail: React.FC = () => {
                 Known Gaps
               </h4>
               <ul style={{ margin: 0, paddingLeft: '18px', color: 'var(--color-muted-light)', fontSize: '0.82rem', lineHeight: 1.5 }}>
-                {aiExplanation.knownGaps.map((g, i) => (
+                {(aiExplanation.knownGaps || []).map((g, i) => (
                   <li key={i}>{g}</li>
                 ))}
               </ul>
@@ -399,7 +440,7 @@ export const RoleDetail: React.FC = () => {
                 Unassessed Skills
               </h4>
               <ul style={{ margin: 0, paddingLeft: '18px', color: 'var(--color-muted-light)', fontSize: '0.82rem', lineHeight: 1.5 }}>
-                {aiExplanation.unknowns.map((u, i) => (
+                {(aiExplanation.unknowns || []).map((u, i) => (
                   <li key={i}>{u}</li>
                 ))}
               </ul>

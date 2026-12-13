@@ -115,7 +115,7 @@ describe('CareerAI Full Route Shell Architecture (Prompt 03)', () => {
   });
 
   it('supports mobile menu open and close interaction', () => {
-    renderWithRouter('/');
+    renderWithRouter('/dashboard');
     const menuBtn = screen.getByLabelText(/open navigation menu/i);
     expect(menuBtn).toBeDefined();
 

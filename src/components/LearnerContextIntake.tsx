@@ -485,6 +485,29 @@ export const LearnerContextIntake: React.FC<LearnerContextIntakeProps> = ({
                   }}
                 />
               </div>
+
+              {/* Optional CGPA / Academic Grades */}
+              <div>
+                <label htmlFor="intake-cgpa" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-linen)', marginBottom: '4px' }}>
+                  CGPA / Percentage <span style={{ color: 'var(--color-muted-light)', fontWeight: 400 }}>(optional — not an ability signal)</span>
+                </label>
+                <input
+                  id="intake-cgpa"
+                  type="text"
+                  placeholder="e.g. 8.4 / 10 or 78%"
+                  value={profile.cgpa || ''}
+                  onChange={e => onChange({ cgpa: e.target.value })}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--color-void)',
+                    border: '1px solid var(--color-line-dark)',
+                    color: 'var(--color-linen)',
+                    fontSize: '0.88rem',
+                  }}
+                />
+              </div>
             </div>
           )}
 

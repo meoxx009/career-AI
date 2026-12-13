@@ -22,7 +22,7 @@ export class LocalRoadmapRepository implements IRoadmapRepository {
   async getRoadmapTasks(userId: string, roleId: number): Promise<RepositoryResult<RoadmapTask[]>> {
     try {
       if (typeof window === 'undefined' || !window.localStorage) {
-        return { data: DEFAULT_ROADMAP_TASKS, error: null };
+        return { data: roleId === 1 ? DEFAULT_ROADMAP_TASKS : [], error: null };
       }
       const key = this.getScopedKey(userId, roleId);
       const raw = window.localStorage.getItem(key);
@@ -47,21 +47,25 @@ export class LocalRoadmapRepository implements IRoadmapRepository {
             return { data: healed, error: null };
           }
         }
+        return { data: [], error: null };
       } else {
-        // Guest backwards compatibility fallback: check legacy storageKey
+        // Guest backwards compatibility fallback: check legacy storageKey ONLY when role matches
         const legacyRaw = window.localStorage.getItem(this.storageKey);
         if (legacyRaw) {
           const legacyParsed = JSON.parse(legacyRaw);
-          if (Array.isArray(legacyParsed?.roadmapTasks) && legacyParsed.roadmapTasks.length > 0) {
+          if (
+            legacyParsed?.selectedRoleId === roleId &&
+            Array.isArray(legacyParsed?.roadmapTasks) &&
+            legacyParsed.roadmapTasks.length > 0
+          ) {
             const healed = healRoadmapTasks(legacyParsed.roadmapTasks, path?.slug);
             return { data: healed, error: null };
           }
         }
+        return { data: roleId === 1 ? DEFAULT_ROADMAP_TASKS : [], error: null };
       }
-
-      return { data: DEFAULT_ROADMAP_TASKS, error: null };
     } catch (err) {
-      return { data: DEFAULT_ROADMAP_TASKS, error: String(err) };
+      return { data: [], error: String(err) };
     }
   }
 
@@ -109,9 +113,13 @@ export class LocalRoadmapRepository implements IRoadmapRepository {
   }
 }
 
+function isUuid(val: string | null | undefined): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
 export class SupabaseRoadmapRepository implements IRoadmapRepository {
   async getRoadmapTasks(userId: string, roleId: number): Promise<RepositoryResult<RoadmapTask[]>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalRoadmapRepository().getRoadmapTasks(userId, roleId);
     }
 
@@ -125,12 +133,16 @@ export class SupabaseRoadmapRepository implements IRoadmapRepository {
         .maybeSingle();
 
       if (roadmapError) {
-        return new LocalRoadmapRepository().getRoadmapTasks(userId, roleId);
+        const localFallback = await new LocalRoadmapRepository().getRoadmapTasks(userId, roleId);
+        if (localFallback.data && localFallback.data.length > 0) {
+          return localFallback;
+        }
+        return { data: null, error: roadmapError.message };
       }
 
       if (!roadmap) {
         const localRes = await new LocalRoadmapRepository().getRoadmapTasks(userId, roleId);
-        if (localRes.data && localRes.data.length > 0 && localRes.data !== DEFAULT_ROADMAP_TASKS) {
+        if (localRes.data && localRes.data.length > 0) {
           return localRes;
         }
         return { data: [], error: null };
@@ -184,7 +196,7 @@ export class SupabaseRoadmapRepository implements IRoadmapRepository {
   }
 
   async saveRoadmapTasks(userId: string, roleId: number, tasks: RoadmapTask[]): Promise<RepositoryResult<void>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalRoadmapRepository().saveRoadmapTasks(userId, roleId, tasks);
     }
 
@@ -227,12 +239,26 @@ export class SupabaseRoadmapRepository implements IRoadmapRepository {
         roadmap = created;
       }
 
-      // Upsert tasks with durable identity
-      const taskRows = healedTasks.map(t => {
+      // 1. Fetch existing tasks for this roadmap to reuse stable UUIDs and prevent destructive deletion
+      const { data: existingTasks } = await supabase
+        .from('roadmap_tasks')
+        .select('id, template_id')
+        .eq('roadmap_id', roadmap!.id)
+        .eq('user_id', userId);
+
+      const existingMap = new Map((existingTasks || []).map(r => [r.template_id, r.id]));
+
+      // 2. Partition rows into updates (existing UUID id) vs inserts (omit id so DB default generates UUID)
+      const updateRows: Array<Record<string, unknown>> = [];
+      const insertRows: Array<Record<string, unknown>> = [];
+
+      healedTasks.forEach(t => {
         const canonicalTemplateId = t.templateId || t.parentTaskId || t.id.split('__s')[0];
-        const isUuid = Boolean(t.id && t.id.includes('-') && t.id.length >= 32);
-        return {
-          id: isUuid ? t.id : undefined, // database id
+        const existingUuid = existingMap.get(t.id);
+        const isClientUuid = Boolean(t.id && t.id.includes('-') && t.id.length >= 32);
+        const stableDbId = existingUuid || (isClientUuid ? t.id : undefined);
+
+        const baseRow: Record<string, unknown> = {
           roadmap_id: roadmap!.id,
           user_id: userId,
           week_number: t.weekNumber,
@@ -243,7 +269,7 @@ export class SupabaseRoadmapRepository implements IRoadmapRepository {
           resource_url: t.resourceUrl || null,
           status: t.status === 'completed' ? 'done' : t.status,
           completed_at: t.completedAt ? new Date(t.completedAt).toISOString() : null,
-          template_id: t.id, // Store exact durable client ID in template_id!
+          template_id: t.id, // Store exact durable client ID in template_id
           parent_task_id: t.parentTaskId || canonicalTemplateId,
           segment_index: t.segmentIndex !== undefined ? t.segmentIndex : 0,
           segment_count: t.segmentCount !== undefined ? t.segmentCount : 1,
@@ -253,14 +279,41 @@ export class SupabaseRoadmapRepository implements IRoadmapRepository {
           prerequisite_template_id: t.prerequisiteTaskId || null,
           actual_work: t.actualWork || null,
         };
+
+        if (stableDbId) {
+          updateRows.push({ id: stableDbId, ...baseRow });
+        } else {
+          insertRows.push(baseRow);
+        }
       });
 
-      // Delete existing tasks and recreate (clean sync with preserved template_id)
-      await supabase.from('roadmap_tasks').delete().eq('roadmap_id', roadmap!.id).eq('user_id', userId);
-      const { error: insertError } = await supabase.from('roadmap_tasks').insert(taskRows);
+      // 3. Non-destructive writes: update existing tasks in place and insert new tasks cleanly
+      if (updateRows.length > 0) {
+        const { error: upsertError } = await supabase
+          .from('roadmap_tasks')
+          .upsert(updateRows, { onConflict: 'id' });
+        if (upsertError) {
+          return { data: null, error: upsertError.message };
+        }
+      }
 
-      if (insertError) {
-        return { data: null, error: insertError.message };
+      if (insertRows.length > 0) {
+        const { error: insertError } = await supabase
+          .from('roadmap_tasks')
+          .insert(insertRows);
+        if (insertError) {
+          return { data: null, error: insertError.message };
+        }
+      }
+
+      // 4. Prune obsolete tasks only AFTER upsert successfully completes
+      const currentTemplateIds = new Set(healedTasks.map(t => t.id));
+      const obsoleteRowIds = (existingTasks || [])
+        .filter(r => r.template_id && !currentTemplateIds.has(r.template_id))
+        .map(r => r.id);
+
+      if (obsoleteRowIds.length > 0) {
+        await supabase.from('roadmap_tasks').delete().in('id', obsoleteRowIds);
       }
 
       return { data: null, error: null };

@@ -6,20 +6,32 @@ import { STORAGE_KEY } from '../../context/careerConstants';
 const INTERVIEW_LOCAL_KEY = 'career_ai_interview_history_v1';
 
 export class LocalInterviewRepository implements IInterviewRepository {
-  private getStoredSessions(): InterviewSessionRecord[] {
+  private isGuestUser(userId: string): boolean {
+    return !userId || userId.startsWith('guest');
+  }
+
+  private getScopedKey(userId: string): string {
+    return this.isGuestUser(userId)
+      ? INTERVIEW_LOCAL_KEY
+      : `career_ai_interview_history_${userId}`;
+  }
+
+  private getStoredSessions(userId: string): InterviewSessionRecord[] {
     try {
       if (typeof window === 'undefined' || !window.localStorage) {
         return [];
       }
-      // Check isolated interview key first, fallback to unified storage key
-      const raw = window.localStorage.getItem(INTERVIEW_LOCAL_KEY);
+      const key = this.getScopedKey(userId);
+      const raw = window.localStorage.getItem(key);
       if (raw) {
         return JSON.parse(raw);
       }
-      const unifiedRaw = window.localStorage.getItem(STORAGE_KEY);
-      if (unifiedRaw) {
-        const parsed = JSON.parse(unifiedRaw);
-        return parsed.interviewHistory || [];
+      if (this.isGuestUser(userId)) {
+        const unifiedRaw = window.localStorage.getItem(STORAGE_KEY);
+        if (unifiedRaw) {
+          const parsed = JSON.parse(unifiedRaw);
+          return parsed.interviewHistory || [];
+        }
       }
       return [];
     } catch {
@@ -27,16 +39,19 @@ export class LocalInterviewRepository implements IInterviewRepository {
     }
   }
 
-  private saveStoredSessions(sessions: InterviewSessionRecord[]): void {
+  private saveStoredSessions(userId: string, sessions: InterviewSessionRecord[]): void {
     try {
       if (typeof window === 'undefined' || !window.localStorage) return;
-      window.localStorage.setItem(INTERVIEW_LOCAL_KEY, JSON.stringify(sessions));
+      const key = this.getScopedKey(userId);
+      window.localStorage.setItem(key, JSON.stringify(sessions));
 
-      // Also sync into unified storage key for consistency
-      const unifiedRaw = window.localStorage.getItem(STORAGE_KEY);
-      const unified = unifiedRaw ? JSON.parse(unifiedRaw) : {};
-      unified.interviewHistory = sessions;
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(unified));
+      // Mirror into unified guest storage key ONLY for unauthenticated guests
+      if (this.isGuestUser(userId)) {
+        const unifiedRaw = window.localStorage.getItem(STORAGE_KEY);
+        const unified = unifiedRaw ? JSON.parse(unifiedRaw) : {};
+        unified.interviewHistory = sessions;
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(unified));
+      }
     } catch {
       // Storage unavailable or quota exceeded
     }
@@ -47,9 +62,12 @@ export class LocalInterviewRepository implements IInterviewRepository {
     roleId?: number
   ): Promise<RepositoryResult<InterviewSessionRecord[]>> {
     try {
-      const all = this.getStoredSessions();
+      const isGuest = this.isGuestUser(userId);
+      const all = this.getStoredSessions(userId);
       const filtered = all.filter(s => {
-        const matchesUser = s.userId === userId || userId.startsWith('guest-') || userId === 'local-user';
+        const matchesUser = isGuest
+          ? (!s.userId || s.userId.startsWith('guest'))
+          : s.userId === userId;
         const matchesRole = roleId ? s.roleId === roleId : true;
         return matchesUser && matchesRole;
       });
@@ -61,10 +79,10 @@ export class LocalInterviewRepository implements IInterviewRepository {
 
   async saveInterviewSession(session: InterviewSessionRecord): Promise<RepositoryResult<void>> {
     try {
-      const all = this.getStoredSessions();
+      const all = this.getStoredSessions(session.userId);
       // Prepend so newest appears first; keep max 50 sessions
       const updated = [session, ...all.filter(s => s.id !== session.id)].slice(0, 50);
-      this.saveStoredSessions(updated);
+      this.saveStoredSessions(session.userId, updated);
       return { data: null, error: null };
     } catch (err) {
       return { data: null, error: String(err) };
@@ -72,13 +90,13 @@ export class LocalInterviewRepository implements IInterviewRepository {
   }
 
   async deleteInterviewSession(
-    _userId: string,
+    userId: string,
     sessionId: string
   ): Promise<RepositoryResult<void>> {
     try {
-      const all = this.getStoredSessions();
+      const all = this.getStoredSessions(userId);
       const updated = all.filter(s => s.id !== sessionId);
-      this.saveStoredSessions(updated);
+      this.saveStoredSessions(userId, updated);
       return { data: null, error: null };
     } catch (err) {
       return { data: null, error: String(err) };

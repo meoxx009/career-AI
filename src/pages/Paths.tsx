@@ -307,11 +307,13 @@ export const Paths: React.FC = () => {
           selectedRoleId={selectedRoleId}
           skillObservations={skillObservations}
           applyKey={applyKey}
-          onActivateRole={(roleId, roleTitle) => {
-            setSelectedRoleId(roleId);
-            updateProfile({ targetRoleId: roleId });
-            saveProfile({ targetRoleId: roleId });
-            showToast(`Active roadmap direction set to ${roleTitle}.`);
+          onActivateRole={async (roleId, roleTitle) => {
+            const saved = await setSelectedRoleId(roleId);
+            if (saved) {
+              showToast(`Active roadmap direction set to ${roleTitle}.`);
+            } else {
+              showToast(`Active direction set locally to ${roleTitle}; cloud sync failed and can be retried.`);
+            }
           }}
           onOpenCustomizer={() => setIsEditorOpen(true)}
         />

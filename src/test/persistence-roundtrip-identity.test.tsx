@@ -526,4 +526,134 @@ describe('Prompt 2 — Profile, Roadmap & Resume Persistence and Identity Founda
       expect(parsed.label).toBe('Senior Career Pivot Resume');
     });
   });
+
+  describe('6. Complete Persistence Foundations & Non-Destructive Invariants', () => {
+    it('supports partial profile updates without erasing unrelated fields', async () => {
+      const localRepo = new LocalProfileRepository('test-storage');
+      const userId = 'partial-user-1';
+
+      const initialProfile: UserProfile = {
+        id: userId,
+        displayName: 'Aarav Mehta',
+        branch: 'Information Technology',
+        studyYear: '2nd Year',
+        hoursPerWeek: 12,
+        preferredRoles: ['Frontend Developer'],
+        isGuestDemo: false,
+        institution: 'DTU',
+        interests: ['Web Accessibility', 'Design Systems'],
+      };
+
+      await localRepo.upsertProfile(initialProfile);
+
+      // Partial update modifying ONLY hoursPerWeek and interests
+      const partialUpdate: UserProfile = {
+        ...initialProfile,
+        hoursPerWeek: 16,
+        interests: ['Web Accessibility', 'Design Systems', 'Microfrontends'],
+      };
+
+      const result = await localRepo.upsertProfile(partialUpdate);
+      expect(result.error).toBeNull();
+      expect(result.data?.displayName).toBe('Aarav Mehta');
+      expect(result.data?.institution).toBe('DTU');
+      expect(result.data?.hoursPerWeek).toBe(16);
+      expect(result.data?.interests).toHaveLength(3);
+
+      const readBack = await localRepo.getProfile(userId);
+      expect(readBack.data?.institution).toBe('DTU');
+      expect(readBack.data?.branch).toBe('Information Technology');
+      expect(readBack.data?.hoursPerWeek).toBe(16);
+    });
+
+    it('preserves textual learning status without losing it through numeric parsing', async () => {
+      const localRepo = new LocalProfileRepository('test-storage');
+      const userId = 'self-taught-user-1';
+
+      const selfTaughtProfile: UserProfile = {
+        id: userId,
+        displayName: 'Rohan Deshmukh',
+        branch: 'Self-taught',
+        studyYear: 'Self-learning / Independent Study',
+        learningStatus: 'Self-learning / Independent Study',
+        hoursPerWeek: 20,
+        preferredRoles: ['Full Stack Developer'],
+        isGuestDemo: false,
+      };
+
+      const validated = UserProfileSchema.safeParse(selfTaughtProfile);
+      expect(validated.success).toBe(true);
+
+      await localRepo.upsertProfile(selfTaughtProfile);
+      const readBack = await localRepo.getProfile(userId);
+
+      expect(readBack.data?.studyYear).toBe('Self-learning / Independent Study');
+      expect(readBack.data?.learningStatus).toBe('Self-learning / Independent Study');
+    });
+
+    it('maintains stable task identity and performs non-destructive updates on repeated roadmap saves', async () => {
+      const roadmapRepo = new LocalRoadmapRepository('test-storage');
+      const userId = 'stable-roadmap-user';
+      const roleId = 1;
+
+      const initialTasks: RoadmapTask[] = [
+        {
+          id: 'task-1',
+          weekNumber: 1,
+          title: 'Database Foundations',
+          description: 'Learn SQL & schema design',
+          deliverable: 'Normalized schema',
+          estimatedHours: 8,
+          resourceUrl: 'https://postgres.org',
+          status: 'completed',
+          templateId: 'task-1',
+          actualWork: {
+            whatLearnerDid: 'Created 3 tables and added foreign keys',
+            technologiesUsed: 'PostgreSQL',
+          },
+        },
+        {
+          id: 'task-2',
+          weekNumber: 2,
+          title: 'API Routing',
+          description: 'Build REST endpoints',
+          deliverable: 'Working CRUD API',
+          estimatedHours: 8,
+          resourceUrl: 'https://fastapi.tiangolo.com',
+          status: 'in_progress',
+          templateId: 'task-2',
+        },
+      ];
+
+      // 1. Initial save
+      await roadmapRepo.saveRoadmapTasks(userId, roleId, initialTasks);
+      const firstRead = await roadmapRepo.getRoadmapTasks(userId, roleId);
+      expect(firstRead.data).toHaveLength(2);
+      expect(firstRead.data?.[0].status).toBe('completed');
+      expect(firstRead.data?.[0].actualWork?.whatLearnerDid).toContain('Created 3 tables');
+
+      // 2. Second save updating status of task 2 — task 1 identity and actualWork must remain untouched
+      const updatedTasks: RoadmapTask[] = [
+        firstRead.data![0],
+        {
+          ...firstRead.data![1],
+          status: 'completed',
+          actualWork: {
+            whatLearnerDid: 'Implemented JWT authentication on endpoints',
+            technologiesUsed: 'FastAPI, PyJWT',
+          },
+        },
+      ];
+
+      await roadmapRepo.saveRoadmapTasks(userId, roleId, updatedTasks);
+      const secondRead = await roadmapRepo.getRoadmapTasks(userId, roleId);
+
+      expect(secondRead.data).toHaveLength(2);
+      expect(secondRead.data?.[0].id).toBe('task-1');
+      expect(secondRead.data?.[0].status).toBe('completed');
+      expect(secondRead.data?.[1].id).toBe('task-2');
+      expect(secondRead.data?.[1].status).toBe('completed');
+      expect(secondRead.data?.[1].actualWork?.technologiesUsed).toBe('FastAPI, PyJWT');
+    });
+  });
 });

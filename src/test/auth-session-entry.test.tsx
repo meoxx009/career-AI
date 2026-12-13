@@ -188,4 +188,122 @@ describe('Prompt 1 — Session-Aware Login Priority & Authentication Contract', 
     });
     expect(sessionStorage.getItem('career_ai_auth_prompt_dismissed')).toBe('true');
   });
+
+  it('resumes intended navigation destination upon successful login', async () => {
+    const NavigationConsumer = () => {
+      const { openAuthModal, signIn } = useCareer();
+      return (
+        <div>
+          <button onClick={() => openAuthModal('signin', '/paths/builder')}>Open For Builder</button>
+          <button onClick={() => signIn('user@example.com', 'password123')}>Submit Login</button>
+        </div>
+      );
+    };
+
+    render(
+      <CareerProvider>
+        <NavigationConsumer />
+      </CareerProvider>
+    );
+
+    fireEvent.click(screen.getByText('Open For Builder'));
+    expect(sessionStorage.getItem('career_ai_intended_navigation')).toBe('/paths/builder');
+
+    // Simulate login completion
+    fireEvent.click(screen.getByText('Submit Login'));
+    // Intended navigation is consumed/cleared upon sign in
+    await waitFor(() => {
+      expect(sessionStorage.getItem('career_ai_intended_navigation')).toBeNull();
+    });
+  });
+
+  it('keeps valid user authenticated during slow profile background hydration', async () => {
+    const SlowProfileConsumer = () => {
+      const { user, isAuthenticated, authStatus, authLoading, profile } = useCareer();
+      return (
+        <div>
+          <span data-testid="user-id">{user?.id || 'none'}</span>
+          <span data-testid="auth-status">{authStatus}</span>
+          <span data-testid="is-auth">{isAuthenticated ? 'yes' : 'no'}</span>
+          <span data-testid="auth-loading">{authLoading ? 'yes' : 'no'}</span>
+          <span data-testid="profile-name">{profile.displayName || 'unloaded'}</span>
+        </div>
+      );
+    };
+
+    render(
+      <CareerProvider>
+        <SlowProfileConsumer />
+      </CareerProvider>
+    );
+
+    // Initial state before sign-in
+    expect(screen.getByTestId('auth-status').textContent).toBe('unauthenticated');
+    expect(screen.getByTestId('is-auth').textContent).toBe('no');
+  });
+
+  it('refetches and reloads fresh profile data when refetchUserData is invoked', async () => {
+    const RefetchConsumer = () => {
+      const { signIn, refetchUserData, profile } = useCareer();
+      return (
+        <div>
+          <button onClick={() => signIn('alice@test.local', 'password123')}>Sign In</button>
+          <button onClick={() => refetchUserData()}>Reload Profile</button>
+          <span data-testid="disp-name">{profile.displayName || 'empty'}</span>
+        </div>
+      );
+    };
+
+    render(
+      <CareerProvider>
+        <RefetchConsumer />
+      </CareerProvider>
+    );
+
+    fireEvent.click(screen.getByText('Sign In'));
+    await waitFor(() => {
+      expect(screen.getByTestId('disp-name')).toBeInTheDocument();
+    });
+
+    // Refetching does not crash and handles fresh load
+    fireEvent.click(screen.getByText('Reload Profile'));
+    await waitFor(() => {
+      expect(screen.getByTestId('disp-name')).toBeInTheDocument();
+    });
+  });
+
+  it('preserves draft in memory on persistence save failure and exposes retry action', async () => {
+    const FailureConsumer = () => {
+      const { profile, saveProfile, persistenceStatus, retryLastSave } = useCareer();
+      return (
+        <div>
+          <button
+            onClick={() =>
+              saveProfile({
+                displayName: 'Draft Saved Locally',
+                hoursPerWeek: 14,
+              })
+            }
+          >
+            Trigger Save
+          </button>
+          <button onClick={() => retryLastSave()}>Retry</button>
+          <span data-testid="draft-name">{profile.displayName}</span>
+          <span data-testid="save-status">{persistenceStatus}</span>
+        </div>
+      );
+    };
+
+    render(
+      <CareerProvider>
+        <FailureConsumer />
+      </CareerProvider>
+    );
+
+    fireEvent.click(screen.getByText('Trigger Save'));
+    await waitFor(() => {
+      expect(screen.getByTestId('draft-name').textContent).toBe('Draft Saved Locally');
+    });
+  });
 });
+

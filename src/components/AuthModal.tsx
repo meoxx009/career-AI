@@ -64,6 +64,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     previousActiveElementRef.current = document.activeElement as HTMLElement | null;
 
+    // Lock body scroll while dialog is open
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     // Focus initial input field smoothly
     const timer = setTimeout(() => {
       emailInputRef.current?.focus();
@@ -104,6 +108,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => {
       clearTimeout(timer);
       window.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = originalOverflow;
       // Restore focus to previous trigger element
       previousActiveElementRef.current?.focus();
     };
@@ -224,7 +229,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           width: '100%',
           maxHeight: 'min(90vh, 760px)',
           overflowY: 'auto',
-          padding: '32px',
+          padding: 'clamp(20px, 4vw, 32px)',
           boxShadow: '0 24px 48px rgba(0, 0, 0, 0.7)',
           position: 'relative',
         }}
@@ -234,12 +239,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           onClick={onClose}
           style={{
             position: 'absolute',
-            top: '20px',
-            right: '20px',
+            top: '16px',
+            right: '16px',
             background: 'transparent',
             border: 0,
             color: 'var(--color-muted-light)',
             cursor: 'pointer',
+            minWidth: '44px',
+            minHeight: '44px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '8px',
+            borderRadius: 'var(--radius-sm)',
           }}
           aria-label="Close authentication modal"
         >

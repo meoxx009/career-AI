@@ -324,3 +324,63 @@ export function updateFactInclusionOrEdit(
     rawText: updatedRawText,
   };
 }
+
+/**
+ * Reorders a milestone or project fact up or down in the resume document facts array
+ * and swaps corresponding bullet points in the rawText draft.
+ */
+export function reorderResumeFact(
+  currentResumeDoc: ResumeDocument,
+  factId: string,
+  direction: 'up' | 'down'
+): ResumeDocument {
+  const facts = [...(currentResumeDoc.facts || [])];
+  const index = facts.findIndex(f => f.id === factId);
+  if (index === -1) return currentResumeDoc;
+
+  const targetFact = facts[index];
+
+  // Find all facts belonging to the same source group (e.g. roadmap or profile project)
+  const groupIndices = facts
+    .map((f, i) => ({ f, i }))
+    .filter(item => item.f.source === targetFact.source || item.f.category === targetFact.category);
+
+  const groupPos = groupIndices.findIndex(item => item.f.id === factId);
+  if (groupPos === -1) return currentResumeDoc;
+
+  const targetGroupPos = direction === 'up' ? groupPos - 1 : groupPos + 1;
+  if (targetGroupPos < 0 || targetGroupPos >= groupIndices.length) {
+    return currentResumeDoc; // already at top or bottom of group
+  }
+
+  const otherItem = groupIndices[targetGroupPos];
+  // Swap facts in array
+  const temp = facts[index];
+  facts[index] = facts[otherItem.i];
+  facts[otherItem.i] = temp;
+
+  // Swap corresponding bullet lines in rawText if present
+  let updatedRawText = currentResumeDoc.rawText;
+  const targetTitle = targetFact.deliverable || targetFact.claim || '';
+  const otherTitle = otherItem.f.deliverable || otherItem.f.claim || '';
+
+  if (targetTitle && otherTitle) {
+    const lines = updatedRawText.split('\n');
+    const targetLineIdx = lines.findIndex(l => l.trim().startsWith('•') && l.includes(targetTitle));
+    const otherLineIdx = lines.findIndex(l => l.trim().startsWith('•') && l.includes(otherTitle));
+
+    if (targetLineIdx !== -1 && otherLineIdx !== -1 && targetLineIdx !== otherLineIdx) {
+      const lineTemp = lines[targetLineIdx];
+      lines[targetLineIdx] = lines[otherLineIdx];
+      lines[otherLineIdx] = lineTemp;
+      updatedRawText = lines.join('\n');
+    }
+  }
+
+  return {
+    ...currentResumeDoc,
+    facts,
+    rawText: updatedRawText,
+  };
+}
+

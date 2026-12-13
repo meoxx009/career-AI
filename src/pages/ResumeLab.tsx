@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useCareer } from '../context/CareerContext';
 import { CAREER_CATALOGUE, getCareerPathById } from '../data/careerCatalogue';
 import { DEMO_RAHUL_RESUME } from '../data/demoRahul';
@@ -27,6 +27,7 @@ import {
   SourceLabel,
   LoadingState,
 } from '../components/DesignSystem';
+import { AIConsentBanner } from '../components/AIConsentBanner';
 import {
   ShieldAlert,
   FileText,
@@ -62,6 +63,7 @@ export const ResumeLab: React.FC = () => {
     resumeDoc,
     updateResumeText,
     updateResumeFactInclusion,
+    reorderResumeFact,
     resumeSuggestions,
     setResumeSuggestions,
     updateSuggestionStatus,
@@ -72,6 +74,7 @@ export const ResumeLab: React.FC = () => {
     setAiMode,
     reviewResumeWithAI,
     consentGiven,
+    setConsentGiven,
   } = useCareer();
 
   const [activeView, setActiveView] = useState<'editor' | 'preview'>('editor');
@@ -79,10 +82,33 @@ export const ResumeLab: React.FC = () => {
   const [editingFactId, setEditingFactId] = useState<string | null>(null);
   const [editFactWording, setEditFactWording] = useState('');
   const [factRoleFilter, setFactRoleFilter] = useState<'all' | 'target'>('all');
+  const hasAutoPopulatedRef = useRef(false);
 
   const activeRole = useMemo(() => {
     return (typeof selectedRoleId === 'number' ? getCareerPathById(selectedRoleId) : undefined) || CAREER_CATALOGUE[0];
   }, [selectedRoleId]);
+
+  // Auto-populate new resume draft from available source facts if draft is empty
+  useEffect(() => {
+    if (!resumeDoc.rawText?.trim() && !hasAutoPopulatedRef.current) {
+      const hasFacts = (resumeDoc.facts && resumeDoc.facts.length > 0) ||
+        Boolean(profile.degree || profile.institution || profile.projectFacts || profile.contactEmail || profile.currentSkills?.length) ||
+        roadmapTasks.some(t => t.status === 'completed');
+
+      if (hasFacts) {
+        hasAutoPopulatedRef.current = true;
+        const composed = composeStructuredResume({
+          profile,
+          roadmapTasks,
+          targetRole: activeRole,
+          existingFacts: resumeDoc.facts,
+        });
+        if (composed.rawText.trim()) {
+          updateResumeText(composed.rawText);
+        }
+      }
+    }
+  }, [resumeDoc.rawText, resumeDoc.facts, profile, roadmapTasks, activeRole, updateResumeText]);
 
   const handleComposeResume = (mode: 'overwrite' | 'merge_accomplishments' = 'overwrite') => {
     setShowComposeConfirm(false);
@@ -144,8 +170,14 @@ export const ResumeLab: React.FC = () => {
   const [aiNotice, setAiNotice] = useState<{ message: string; canRetry: boolean } | null>(null);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
   const [ocrWarning, setOcrWarning] = useState<string | null>(null);
+  const [showConsentPrompt, setShowConsentPrompt] = useState(false);
 
-  const handleRunAnalysis = async () => {
+  const resumeDraftRef = useRef(resumeDoc.rawText);
+  useEffect(() => {
+    resumeDraftRef.current = resumeDoc.rawText;
+  }, [resumeDoc.rawText]);
+
+  const handleRunAnalysis = async (modeOverride?: 'ai' | 'deterministic', forceConsent?: boolean) => {
     setValidationError(null);
     setAiNotice(null);
     const lengthCheck = validateResumeInputLengths(resumeDoc.rawText, jobDescription);
@@ -154,24 +186,29 @@ export const ResumeLab: React.FC = () => {
       return;
     }
 
+    const targetMode = modeOverride || aiMode;
+    const effectiveConsent = forceConsent ?? consentGiven;
+
+    if (targetMode === 'ai' && !effectiveConsent) {
+      setShowConsentPrompt(true);
+      return;
+    }
+
+    const currentText = resumeDoc.rawText;
     setAnalyzing(true);
     try {
-      if (aiMode === 'ai') {
-        if (!consentGiven) {
-          showToast('External AI requires privacy consent in Settings. Switched to deterministic mode.');
-          const result = analyzeResume({
-            resumeText: resumeDoc.rawText,
-            jobDescription,
-            roleId: selectedRoleId || 1,
-            facts: resumeDoc.facts,
-          });
-          setAnalysisResult(result);
-          setResumeSuggestions(result.suggestions);
-          return;
-        }
+      if (targetMode === 'ai') {
+        // 1. Always run deterministic safety / keyword baseline first!
+        const detResult = analyzeResume({
+          resumeText: currentText,
+          jobDescription,
+          roleId: selectedRoleId || 1,
+          facts: resumeDoc.facts,
+        });
 
+        // 2. Call external AI with minimized context
         const aiRes = await reviewResumeWithAI({
-          resumeText: resumeDoc.rawText,
+          resumeText: currentText,
           jobDescription,
           targetRoleId: String(selectedRoleId || 1),
           roleId: String(selectedRoleId || 1),
@@ -181,13 +218,12 @@ export const ResumeLab: React.FC = () => {
           consent: true,
         });
 
-        // Always calculate deterministic baseline for keyword metrics & grounding
-        const detResult = analyzeResume({
-          resumeText: resumeDoc.rawText,
-          jobDescription,
-          roleId: selectedRoleId || 1,
-          facts: resumeDoc.facts,
-        });
+        // Stale check: if user edited resume text during analysis, don't overwrite manual edits
+        if (resumeDraftRef.current !== currentText) {
+          return;
+        }
+
+        const isRealAI = aiRes.data.mode === 'ai' && !aiRes.usedFallback;
 
         const mappedAiSuggestions = aiRes.data.suggestions.map((s, idx) => ({
           id: s.id || `ai_sug_${idx}`,
@@ -199,7 +235,7 @@ export const ResumeLab: React.FC = () => {
           sourceFactIds: s.sourceFactIds,
           needsConfirmation: s.needsConfirmation,
           explanation: s.explanation || s.note,
-          isAiGenerated: true,
+          isAiGenerated: isRealAI,
           confidence: s.confidence || (s.needsConfirmation ? 'needs_more_evidence' : 'high'),
           caveat: s.caveat,
         }));
@@ -217,15 +253,17 @@ export const ResumeLab: React.FC = () => {
           });
           showToast(aiRes.error.userNotice);
         } else {
-          showToast('AI resume suggestions ready — review before using.');
+          showToast(isRealAI ? 'AI resume review complete — review suggestions before accepting.' : 'Deterministic resume audit complete.');
         }
       } else {
         const result = analyzeResume({
-          resumeText: resumeDoc.rawText,
+          resumeText: currentText,
           jobDescription,
           roleId: selectedRoleId || 1,
           facts: resumeDoc.facts,
         });
+
+        if (resumeDraftRef.current !== currentText) return;
 
         setAnalysisResult(result);
         setResumeSuggestions(result.suggestions);
@@ -238,13 +276,15 @@ export const ResumeLab: React.FC = () => {
         canRetry: true,
       });
       const result = analyzeResume({
-        resumeText: resumeDoc.rawText,
+        resumeText: currentText,
         jobDescription,
         roleId: selectedRoleId,
         facts: resumeDoc.facts,
       });
-      setAnalysisResult(result);
-      setResumeSuggestions(result.suggestions);
+      if (resumeDraftRef.current === currentText) {
+        setAnalysisResult(result);
+        setResumeSuggestions(result.suggestions);
+      }
     } finally {
       setAnalyzing(false);
     }
@@ -692,7 +732,10 @@ export const ResumeLab: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setAiMode('ai')}
+                onClick={() => {
+                  setAiMode('ai');
+                  setConsentGiven(true);
+                }}
                 style={{
                   flex: 1,
                   padding: '8px 12px',
@@ -714,6 +757,25 @@ export const ResumeLab: React.FC = () => {
                 AI Enhancement (Optional)
               </button>
             </div>
+
+            {/* Informed AI Consent Banner when requested */}
+            {showConsentPrompt && (
+              <AIConsentBanner
+                featureName="AI Resume Review"
+                dataDescription="resume draft text, target role requirements, and source accomplishment facts"
+                onGrantConsent={() => {
+                  setConsentGiven(true);
+                  setShowConsentPrompt(false);
+                  handleRunAnalysis('ai', true);
+                }}
+                onUseDeterministic={() => {
+                  setShowConsentPrompt(false);
+                  handleRunAnalysis('deterministic', false);
+                }}
+                onCancel={() => setShowConsentPrompt(false)}
+                style={{ marginTop: '12px', marginBottom: '12px' }}
+              />
+            )}
 
             {/* Inline AI notice with calm message and retry */}
             {aiNotice && (
@@ -741,7 +803,7 @@ export const ResumeLab: React.FC = () => {
                 {aiNotice.canRetry && (
                   <button
                     type="button"
-                    onClick={handleRunAnalysis}
+                    onClick={() => handleRunAnalysis()}
                     className="button-text"
                     style={{ fontSize: '0.74rem', color: 'var(--color-tangerine)', fontWeight: 700, flexShrink: 0 }}
                   >
@@ -751,14 +813,25 @@ export const ResumeLab: React.FC = () => {
               </div>
             )}
 
-            <div style={{ marginTop: '12px' }}>
-              <PrimaryButton onClick={handleRunAnalysis} disabled={analyzing} style={{ width: '100%' }}>
-                {analyzing
-                  ? 'Auditing Technical Claims...'
-                  : aiMode === 'ai'
-                  ? 'Run AI Grounded Safety Audit ↗'
-                  : 'Run Grounded Safety Audit ↗'}
+            <div style={{ display: 'flex', gap: '10px', marginTop: '12px', flexWrap: 'wrap' }}>
+              <PrimaryButton
+                onClick={() => handleRunAnalysis('ai')}
+                disabled={analyzing}
+                icon={<Sparkles size={14} />}
+                style={{ flex: 1, minWidth: '160px' }}
+                aria-label="Review with AI ↗ (Run AI Grounded Safety Audit)"
+              >
+                {analyzing ? 'Auditing Claims...' : 'Review with AI ↗'}
               </PrimaryButton>
+
+              <SecondaryButton
+                onClick={() => handleRunAnalysis('deterministic')}
+                disabled={analyzing}
+                style={{ flex: 1, minWidth: '160px' }}
+                aria-label="Run Grounded Safety Audit (Deterministic Audit)"
+              >
+                Run Grounded Safety Audit
+              </SecondaryButton>
             </div>
           </DarkCard>
 
@@ -842,7 +915,7 @@ export const ResumeLab: React.FC = () => {
                     </div>
                   )}
 
-                  {displayedFacts.map((fact) => {
+                  {displayedFacts.map((fact, factIdx) => {
                     const isIncluded = fact.inclusionStatus !== 'dismissed';
                     const bulletPreview = formatResumeMilestoneBullet(fact);
 
@@ -1006,6 +1079,44 @@ export const ResumeLab: React.FC = () => {
                               Edit ✎
                             </button>
 
+                            <button
+                              type="button"
+                              disabled={factIdx === 0}
+                              onClick={() => {
+                                reorderResumeFact(fact.id, 'up');
+                                showToast('Milestone moved up in draft.');
+                              }}
+                              className="button-text"
+                              style={{
+                                fontSize: '0.72rem',
+                                color: factIdx === 0 ? 'var(--color-muted-light)' : 'var(--color-cotton)',
+                                cursor: factIdx === 0 ? 'not-allowed' : 'pointer',
+                              }}
+                              title="Move Up"
+                              aria-label={`Move ${fact.deliverable || fact.claim || 'milestone'} up`}
+                            >
+                              ▲ Up
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={factIdx === displayedFacts.length - 1}
+                              onClick={() => {
+                                reorderResumeFact(fact.id, 'down');
+                                showToast('Milestone moved down in draft.');
+                              }}
+                              className="button-text"
+                              style={{
+                                fontSize: '0.72rem',
+                                color: factIdx === displayedFacts.length - 1 ? 'var(--color-muted-light)' : 'var(--color-cotton)',
+                                cursor: factIdx === displayedFacts.length - 1 ? 'not-allowed' : 'pointer',
+                              }}
+                              title="Move Down"
+                              aria-label={`Move ${fact.deliverable || fact.claim || 'milestone'} down`}
+                            >
+                              ▼ Down
+                            </button>
+
                             {isIncluded && (
                               <button
                                 type="button"
@@ -1034,9 +1145,24 @@ export const ResumeLab: React.FC = () => {
             <h4 style={{ margin: '0 0 8px', fontSize: '0.95rem', color: 'var(--color-linen)' }}>
               Export Formatted Resume
             </h4>
-            <p style={{ margin: '0 0 14px', fontSize: '0.78rem', color: 'var(--color-muted-light)', lineHeight: 1.5 }}>
+            <p style={{ margin: '0 0 10px', fontSize: '0.78rem', color: 'var(--color-muted-light)', lineHeight: 1.5 }}>
               Generates 100% selectable, standard text with clean printer styling. We do not generate unreadable or locked PDFs.
             </p>
+            <div
+              style={{
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid var(--color-line-dark)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '8px 12px',
+                fontSize: '0.74rem',
+                color: 'var(--color-cotton)',
+                marginBottom: '14px',
+                lineHeight: 1.45,
+              }}
+            >
+              <strong>Honest Recruiter Notice: </strong>
+              Single-column recruiter-readable format. Formatting alone does not guarantee hiring decisions, ATS passage, or MNC placement.
+            </div>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <PrimaryButton onClick={handleSaveDraft} icon={<Save size={14} />}>
                 Save Draft
@@ -1415,9 +1541,6 @@ export const ResumeLab: React.FC = () => {
 
       {/* Printable Resume Document View (Hidden on screen, rendered on window.print()) */}
       <div className="resume-print-container" style={{ display: 'none' }}>
-        <h2 style={{ fontSize: '1.4rem', borderBottom: '2px solid #333', paddingBottom: '6px', marginBottom: '14px' }}>
-          Resume Document — Verified Technical Draft
-        </h2>
         <div style={{ whiteSpace: 'pre-wrap', fontSize: '11pt', lineHeight: 1.6, color: '#111' }}>
           {resumeDoc.rawText}
         </div>

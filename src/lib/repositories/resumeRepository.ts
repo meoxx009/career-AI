@@ -67,9 +67,13 @@ export class LocalResumeRepository implements IResumeRepository {
   }
 }
 
+function isUuid(val: string | null | undefined): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
 export class SupabaseResumeRepository implements IResumeRepository {
   async getResumeDocument(userId: string): Promise<RepositoryResult<ResumeDocument>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalResumeRepository().getResumeDocument(userId);
     }
 
@@ -105,14 +109,13 @@ export class SupabaseResumeRepository implements IResumeRepository {
   }
 
   async saveResumeDocument(userId: string, resume: ResumeDocument): Promise<RepositoryResult<void>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalResumeRepository().saveResumeDocument(userId, resume);
     }
 
     try {
-      const isUuid = Boolean(resume.id && resume.id.includes('-') && resume.id.length >= 32);
-      let { error } = await supabase.from('resume_documents').upsert({
-        id: isUuid ? resume.id : undefined,
+      const hasUuidId = Boolean(resume.id && resume.id.includes('-') && resume.id.length >= 32);
+      const basePayload = {
         user_id: userId,
         label: resume.label || 'Draft Resume',
         raw_text: resume.rawText || '',
@@ -120,19 +123,15 @@ export class SupabaseResumeRepository implements IResumeRepository {
         suggestions: ((resume as { suggestions?: ResumeSuggestion[] }).suggestions || []) as unknown as Record<string, unknown>[],
         role_id: (resume as { roleId?: number }).roleId || null,
         updated_at: new Date().toISOString(),
-      });
+      };
+      const upsertPayload = hasUuidId ? { id: resume.id, ...basePayload } : basePayload;
+      let { error } = await supabase.from('resume_documents').upsert(upsertPayload);
 
       if (error && (error.message.includes('role_id') || error.message.includes('foreign key constraint') || error.message.includes('resume_documents_role_id_fkey'))) {
         console.warn('Foreign key violation on resume_documents role_id. Retrying with role_id: null');
         const retryRes = await supabase.from('resume_documents').upsert({
-          id: isUuid ? resume.id : undefined,
-          user_id: userId,
-          label: resume.label || 'Draft Resume',
-          raw_text: resume.rawText || '',
-          facts: (resume.facts || []) as unknown as Record<string, unknown>[],
-          suggestions: ((resume as { suggestions?: ResumeSuggestion[] }).suggestions || []) as unknown as Record<string, unknown>[],
+          ...upsertPayload,
           role_id: null,
-          updated_at: new Date().toISOString(),
         });
         error = retryRes.error;
       }

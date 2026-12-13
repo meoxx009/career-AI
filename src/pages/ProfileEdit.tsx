@@ -41,6 +41,7 @@ export const ProfileEdit: React.FC = () => {
     profile,
     updateProfile,
     saveProfile,
+    setSelectedRoleId,
     rescheduleRoadmap,
     isSaving,
     persistenceStatus,
@@ -54,9 +55,9 @@ export const ProfileEdit: React.FC = () => {
 
   // Initial state tracking for roadmap replan detection
   const initialHours = profile.hoursPerWeek || 8;
-  const initialRoleId = profile.targetRoleId || profile.preferredRoleIds?.[0] || 1;
+  const initialRoleId = profile.targetRoleId || profile.preferredRoleIds?.[0] || undefined;
 
-  // Form State initialized from profile
+  // Form State initialized from profile without fabricated defaults
   const [formState, setFormState] = useState<Partial<UserProfile>>({
     displayName: profile.displayName || '',
     username: profile.username || '',
@@ -66,11 +67,13 @@ export const ProfileEdit: React.FC = () => {
     learnerStage: profile.learnerStage || 'undergraduate',
     schoolClass: profile.schoolClass,
     stream: profile.stream,
-    degree: profile.degree || profile.branch || 'BTech / BE Computer Science',
-    branch: profile.branch || 'Computer Science',
+    degree: profile.degree || profile.branch || '',
+    branch: profile.branch || '',
+    specialization: profile.specialization || '',
     institution: profile.institution || '',
     expectedGraduationYear: profile.expectedGraduationYear || '',
-    studyYear: profile.studyYear || '3rd Year',
+    studyYear: profile.studyYear || '',
+    learningStatus: profile.learningStatus || profile.studyYear || '',
     cgpa: profile.cgpa || '',
     hoursPerWeek: initialHours,
     locationPreference: profile.locationPreference || '',
@@ -85,7 +88,7 @@ export const ProfileEdit: React.FC = () => {
     targetRoleId: initialRoleId,
     preferredRoleIds: profile.preferredRoleIds && profile.preferredRoleIds.length > 0
       ? profile.preferredRoleIds
-      : [initialRoleId],
+      : (initialRoleId ? [initialRoleId] : []),
   });
 
   const [imagePreview, setImagePreview] = useState<string | null>(profile.profileImageUrl || null);
@@ -188,11 +191,13 @@ export const ProfileEdit: React.FC = () => {
       learnerStage: profile.learnerStage || 'undergraduate',
       schoolClass: profile.schoolClass,
       stream: profile.stream,
-      degree: profile.degree || profile.branch || 'BTech / BE Computer Science',
-      branch: profile.branch || 'Computer Science',
+      degree: profile.degree || profile.branch || '',
+      branch: profile.branch || '',
+      specialization: profile.specialization || '',
       institution: profile.institution || '',
       expectedGraduationYear: profile.expectedGraduationYear || '',
-      studyYear: profile.studyYear || '3rd Year',
+      studyYear: profile.studyYear || '',
+      learningStatus: profile.learningStatus || profile.studyYear || '',
       cgpa: profile.cgpa || '',
       hoursPerWeek: profile.hoursPerWeek || 8,
       locationPreference: profile.locationPreference || '',
@@ -207,7 +212,7 @@ export const ProfileEdit: React.FC = () => {
       targetRoleId: profile.targetRoleId,
       preferredRoleIds: profile.preferredRoleIds && profile.preferredRoleIds.length > 0
         ? profile.preferredRoleIds
-        : [profile.targetRoleId || 1],
+        : (profile.targetRoleId ? [profile.targetRoleId] : []),
     });
     setImagePreview(profile.profileImageUrl || null);
     setImageError(null);
@@ -248,12 +253,6 @@ export const ProfileEdit: React.FC = () => {
       errs.hours = 'Weekly study hours must be between 1 and 40.';
     }
 
-    // 5. Branch / Degree validation for non-school learners
-    const isSchool = formState.learnerStage === 'class_10' || formState.learnerStage === 'class_11_12';
-    if (!isSchool && !formState.branch && !formState.degree) {
-      errs.branch = 'Please specify your degree or academic stream.';
-    }
-
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -281,8 +280,8 @@ export const ProfileEdit: React.FC = () => {
       ? formState.username.trim().toLowerCase()
       : '';
 
-    const roleIdToSave = formState.targetRoleId || 1;
-    const roleSlugToSave = formState.targetRoleSlug || getCareerPathById(roleIdToSave)?.slug;
+    const roleIdToSave = formState.targetRoleId;
+    const roleSlugToSave = roleIdToSave ? (formState.targetRoleSlug || getCareerPathById(roleIdToSave)?.slug) : undefined;
 
     const updatedProfile: Partial<UserProfile> = {
       ...formState,
@@ -293,20 +292,24 @@ export const ProfileEdit: React.FC = () => {
       profileImageStorageKey: formState.profileImageStorageKey || '',
       targetRoleId: roleIdToSave,
       targetRoleSlug: roleSlugToSave,
+      learningStatus: formState.learningStatus || formState.studyYear || '',
       preferredRoleIds: formState.preferredRoleIds?.length
         ? formState.preferredRoleIds
-        : [roleIdToSave],
+        : (roleIdToSave ? [roleIdToSave] : []),
       isGuestDemo: isDemoMode, // Preserve synthetic demo status without overwriting
     };
 
     updateProfile(updatedProfile);
     const success = await saveProfile(updatedProfile);
 
-    if (shouldReplanRoadmap && formState.hoursPerWeek) {
-      rescheduleRoadmap(formState.hoursPerWeek);
-    }
-
     if (success) {
+      // Replan the correct role only after successful relevant changes
+      if (formState.targetRoleId && formState.targetRoleId !== initialRoleId) {
+        await setSelectedRoleId(formState.targetRoleId);
+      }
+      if (shouldReplanRoadmap && formState.hoursPerWeek) {
+        rescheduleRoadmap(formState.hoursPerWeek);
+      }
       setSavedSuccessNotice(true);
       showToast('Profile updated successfully. Career recommendations refreshed.');
       setTimeout(() => {
@@ -354,7 +357,9 @@ export const ProfileEdit: React.FC = () => {
     }
   };
 
-  const targetRoleMeta = CAREER_CATALOGUE.find(p => p.numericId === formState.targetRoleId) || CAREER_CATALOGUE[0];
+  const targetRoleMeta = formState.targetRoleId
+    ? CAREER_CATALOGUE.find(p => p.numericId === formState.targetRoleId)
+    : undefined;
 
   // Derive user initials for fallback avatar
   const getInitials = (name?: string) => {
@@ -370,7 +375,7 @@ export const ProfileEdit: React.FC = () => {
     (formState.contactEmail || '') !== (profile.contactEmail || '') ||
     (imagePreview || '') !== (profile.profileImageUrl || '') ||
     formState.hoursPerWeek !== (profile.hoursPerWeek || 8) ||
-    formState.targetRoleId !== (profile.targetRoleId || 1);
+    formState.targetRoleId !== profile.targetRoleId;
 
   return (
     <div style={{ maxWidth: '860px', margin: '0 auto', paddingBottom: '60px' }}>
@@ -512,7 +517,7 @@ export const ProfileEdit: React.FC = () => {
                 />
                 <StatusBadge
                   variant="dark"
-                  label={`Target: ${targetRoleMeta.title}`}
+                  label={targetRoleMeta ? `Target: ${targetRoleMeta.title}` : 'Target: None Selected'}
                 />
                 <span style={{ fontSize: '0.78rem', color: 'var(--color-muted-light)' }}>
                   ~{formState.hoursPerWeek || 8}h / week
@@ -973,7 +978,7 @@ export const ProfileEdit: React.FC = () => {
             {/* Target Role Selector from 33 Unified Catalogue */}
             <div>
               <RoleSelector
-                selectedRoleId={formState.targetRoleId || 1}
+                selectedRoleId={formState.targetRoleId ?? null}
                 onSelectRole={(roleId) => {
                   const roleSlug = getCareerPathById(roleId)?.slug;
                   updateForm({
@@ -983,7 +988,11 @@ export const ProfileEdit: React.FC = () => {
                   });
                 }}
                 label="Benchmark Target Career Path"
-                helperText={`Your roadmap and readiness gap diagnostics will be calculated against the ${targetRoleMeta.title} syllabus.`}
+                helperText={
+                  targetRoleMeta
+                    ? `Your roadmap and readiness gap diagnostics will be calculated against the ${targetRoleMeta.title} syllabus.`
+                    : 'Select a target career role to anchor your roadmap and diagnostics, or leave open for exploratory benchmarking.'
+                }
               />
             </div>
 

@@ -201,7 +201,8 @@ describe('Prompt 11 & Gate 11 — Truthful Resume Lab & Safety Engine', () => {
 
       const printContainer = container.querySelector('.resume-print-container');
       expect(printContainer).toBeInTheDocument();
-      expect(printContainer?.textContent).toContain('Resume Document — Verified Technical Draft');
+      // Ensure print container renders candidate draft text directly without arbitrary chrome headers
+      expect(printContainer?.querySelector('h2')).toBeNull();
     });
   });
 });

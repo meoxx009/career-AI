@@ -73,8 +73,12 @@ export const Settings: React.FC = () => {
   const handleSave = async () => {
     setSaving(true);
     try {
-      await saveProfile({ fontSizePreference });
-      showToast('Settings, reading preferences, and runtime modes saved.');
+      const saved = await saveProfile({ fontSizePreference });
+      if (saved) {
+        showToast('Settings, reading preferences, and runtime modes saved.');
+      } else {
+        showToast('Preferences kept locally; remote sync failed and can be retried.');
+      }
     } catch {
       showToast('Preferences saved locally in your browser.');
     } finally {
@@ -438,20 +442,30 @@ export const Settings: React.FC = () => {
 
         {/* Data Consent Card */}
         <DarkCard>
-          <h2 style={{ margin: '0 0 8px', color: 'var(--color-linen)', fontSize: '1.25rem' }}>
-            Privacy &amp; Telemetry Consent
-          </h2>
-          <p className="muted-light" style={{ margin: '0 0 16px', fontSize: '0.85rem' }}>
-            We do not sell personal data, profile students to external employers without consent, or train shared models on private resume drafts.
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '8px' }}>
+            <h2 style={{ margin: 0, color: 'var(--color-linen)', fontSize: '1.25rem' }}>
+              External AI Assistance &amp; Privacy Consent
+            </h2>
+            <StatusBadge
+              variant={consentGiven ? 'success' : 'tangerine'}
+              label={consentGiven ? 'Consent Granted' : 'Consent Not Granted'}
+            />
+          </div>
+          <p className="muted-light" style={{ margin: '0 0 16px', fontSize: '0.85rem', lineHeight: 1.5 }}>
+            External AI features (direction explanation, resume review, interview coaching, roadmap task assistance) connect to our serverless Google Gemini Edge Function.
+            We enforce strict data minimization: only canonical role titles, technical requirement gaps, non-PII resume bullets, or interview text are transmitted. No personal identifiers (names, emails, colleges, passwords, or grades) are ever transmitted or used for shared model training.
           </p>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer', fontSize: '0.88rem', minHeight: '44px' }}>
             <input
               type="checkbox"
               checked={consentGiven}
-              onChange={e => setConsentGiven(e.target.checked)}
+              onChange={e => {
+                setConsentGiven(e.target.checked);
+                showToast(e.target.checked ? 'Informed AI consent granted. AI features enabled.' : 'AI consent revoked. Switched to pure deterministic mode.');
+              }}
             />
-            <span>I consent to client-side storage of my assessment progress and roadmap checklist.</span>
+            <span>I consent to sending minimized, non-PII technical prompts to external AI for career guidance. (Core features remain 100% functional without AI).</span>
           </label>
         </DarkCard>
 

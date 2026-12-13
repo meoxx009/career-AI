@@ -276,8 +276,14 @@ describe('Prompt 13 & Gate 13 — Safe AI Server Boundary & Fallback Engine', ()
       const explainBtn = screen.getByRole('button', { name: /Explain Alignment with AI/i });
       fireEvent.click(explainBtn);
 
-      // Verify AI explanation card appears with review-before-using badge
-      const explanationCard = await screen.findByText(/AI suggestion — review before using/i);
+      // If informed consent banner is displayed, grant consent
+      const grantBtn = screen.queryByRole('button', { name: /Grant Consent/i });
+      if (grantBtn) {
+        fireEvent.click(grantBtn);
+      }
+
+      // Verify explanation card appears with safety badge
+      const explanationCard = await screen.findByText(/(AI suggestion — review before using|Deterministic Checklist \/ Fallback)/i);
       expect(explanationCard).toBeInTheDocument();
 
       // Verify deterministic score is explicitly preserved

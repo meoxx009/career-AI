@@ -4,8 +4,10 @@ import type {
   ResumeSourceFact,
   CareerRole,
   CareerPath,
+  ResumeDocument,
 } from '../types';
 import { FABRICATED_CLAIM_PATTERNS } from './resumeAnalyzer';
+import { syncProfileFactsToResume } from './profileResumeSync';
 
 export interface ComposeResumeParams {
   profile: Partial<UserProfile>;
@@ -206,22 +208,45 @@ export function composeStructuredResume({
   const hasInstitution = isCleanValue(profile.institution);
   const hasDegree = isCleanValue(profile.degree);
   const hasBranch = isCleanValue(profile.branch);
-  const hasFormalEdu = !isSelfTaught && (hasInstitution || hasDegree || hasBranch);
+  const isSchoolStage = profile.learnerStage === 'class_10' || profile.learnerStage === 'class_11_12';
+  const hasSchoolInfo = isCleanValue(profile.schoolClass) || isCleanValue(profile.stream);
+  const hasFormalEdu = !isSelfTaught && (hasInstitution || hasDegree || hasBranch || isSchoolStage || hasSchoolInfo);
 
   if (hasFormalEdu) {
     const eduLines: string[] = ['EDUCATION'];
-    if (hasInstitution) {
-      eduLines.push(profile.institution!.trim());
-    }
 
-    const degreeParts = [
-      hasDegree ? profile.degree!.trim() : '',
-      hasBranch ? `in ${profile.branch!.trim()}` : '',
-      isCleanValue(profile.specialization) ? `(${profile.specialization!.trim()})` : '',
-    ].filter(Boolean);
+    if (isSchoolStage || hasSchoolInfo) {
+      const classLabel = isCleanValue(profile.schoolClass)
+        ? profile.schoolClass!.trim()
+        : profile.learnerStage === 'class_10'
+        ? 'Class 10'
+        : 'Class 11/12';
+      const streamLabel = isCleanValue(profile.stream)
+        ? profile.stream!.trim().toUpperCase()
+        : '';
+      const schoolTitle = streamLabel
+        ? `${classLabel} (${streamLabel})`
+        : classLabel;
 
-    if (degreeParts.length > 0) {
-      eduLines.push(degreeParts.join(' '));
+      const schoolLine = hasInstitution
+        ? `${schoolTitle} at ${profile.institution!.trim()}`
+        : schoolTitle;
+
+      eduLines.push(schoolLine);
+    } else {
+      if (hasInstitution) {
+        eduLines.push(profile.institution!.trim());
+      }
+
+      const degreeParts = [
+        hasDegree ? profile.degree!.trim() : '',
+        hasBranch ? `in ${profile.branch!.trim()}` : '',
+        isCleanValue(profile.specialization) ? `(${profile.specialization!.trim()})` : '',
+      ].filter(Boolean);
+
+      if (degreeParts.length > 0) {
+        eduLines.push(degreeParts.join(' '));
+      }
     }
 
     const dateParts = [
@@ -388,4 +413,114 @@ export function regenerateResumePreservingManualEdits(params: {
   }
 
   return params.existingRawText;
+}
+
+/**
+ * Automatically updates untouched generated education and contact sections
+ * when the learner's profile is saved, while preserving all user-customized
+ * text, imported resume content, and project accomplishments.
+ */
+export function syncProfileUpdatesToResumeDoc(
+  prof: UserProfile,
+  currentResume: ResumeDocument
+): ResumeDocument {
+  // First, sync facts
+  const syncedFactsDoc = syncProfileFactsToResume(prof, currentResume);
+
+  // If no draft exists yet, auto-compose initial draft from available profile/work facts
+  if (!currentResume.rawText || !currentResume.rawText.trim()) {
+    const composed = composeStructuredResume({
+      profile: prof,
+      existingFacts: syncedFactsDoc.facts,
+    });
+    return {
+      ...syncedFactsDoc,
+      rawText: composed.rawText,
+    };
+  }
+
+  let text = currentResume.rawText;
+
+  // 1. Refresh Header/Contact section if present at the start of document
+  const candidateName = cleanDisplayName(prof.displayName);
+  const contactLinks: string[] = [];
+  if (isCleanValue(prof.contactEmail)) contactLinks.push(prof.contactEmail!.trim());
+  if (isCleanValue(prof.githubUrl)) contactLinks.push(`GitHub: ${prof.githubUrl!.trim()}`);
+  if (isCleanValue(prof.linkedinUrl)) contactLinks.push(`LinkedIn: ${prof.linkedinUrl!.trim()}`);
+  if (isCleanValue(prof.portfolioUrl)) contactLinks.push(`Portfolio: ${prof.portfolioUrl!.trim()}`);
+
+  const freshHeader = contactLinks.length > 0
+    ? `${candidateName.toUpperCase()}\n${contactLinks.join(' | ')}`
+    : candidateName.toUpperCase();
+
+  const sectionHeaders = [
+    'PROFESSIONAL SUMMARY',
+    'EDUCATION',
+    'TECHNICAL SKILLS',
+    'PROJECTS & PRACTICAL ACCOMPLISHMENTS',
+    'EXPERIENCE & VERIFIED CERTIFICATIONS',
+    'WORK EXPERIENCE',
+    'EXPERIENCE',
+  ];
+
+  let firstSectionIndex = -1;
+  for (const header of sectionHeaders) {
+    const idx = text.indexOf(header);
+    if (idx !== -1 && (firstSectionIndex === -1 || idx < firstSectionIndex)) {
+      firstSectionIndex = idx;
+    }
+  }
+
+  if (firstSectionIndex !== -1) {
+    const currentHeaderBlock = text.slice(0, firstSectionIndex).trim();
+    if (currentHeaderBlock.split('\n').length <= 4) {
+      text = `${freshHeader}\n\n${text.slice(firstSectionIndex).trim()}`;
+    }
+  }
+
+  // 2. Refresh Education section
+  const isSelfTaught = prof.learnerStage === 'self_taught';
+  const isSchoolStage = prof.learnerStage === 'class_10' || prof.learnerStage === 'class_11_12';
+  const hasSchoolInfo = isCleanValue(prof.schoolClass) || isCleanValue(prof.stream);
+  const hasInstitution = isCleanValue(prof.institution);
+  const hasDegree = isCleanValue(prof.degree);
+  const hasBranch = isCleanValue(prof.branch);
+  const hasFormalEdu = !isSelfTaught && (hasInstitution || hasDegree || hasBranch || isSchoolStage || hasSchoolInfo);
+
+  // Match EDUCATION section and lines until next uppercase section header or end
+  const eduRegex = /EDUCATION\n(?:[^\n]+\n?)*/;
+
+  if (isSelfTaught) {
+    // If self-taught, remove generated education block
+    if (eduRegex.test(text)) {
+      text = text.replace(eduRegex, '').replace(/\n{3,}/g, '\n\n').trim();
+    }
+  } else if (hasFormalEdu) {
+    const freshEduComposition = composeStructuredResume({ profile: prof }).rawText;
+    const freshEduMatch = freshEduComposition.match(/EDUCATION\n(?:[^\n]+\n?)*/);
+
+    if (freshEduMatch) {
+      const freshEduBlock = freshEduMatch[0].trim();
+      if (eduRegex.test(text)) {
+        text = text.replace(eduRegex, freshEduBlock);
+      } else {
+        const insertTarget = text.includes('TECHNICAL SKILLS')
+          ? 'TECHNICAL SKILLS'
+          : text.includes('PROJECTS & PRACTICAL ACCOMPLISHMENTS')
+          ? 'PROJECTS & PRACTICAL ACCOMPLISHMENTS'
+          : null;
+
+        if (insertTarget) {
+          text = text.replace(insertTarget, `${freshEduBlock}\n\n${insertTarget}`);
+        } else {
+          text = `${text}\n\n${freshEduBlock}`;
+        }
+      }
+    }
+  }
+
+  return {
+    ...syncedFactsDoc,
+    rawText: text,
+  };
 }

@@ -22,15 +22,24 @@ export function syncProfileFactsToResume(prof: UserProfile, currentResume: Resum
     });
   }
 
-  if (prof.degree || prof.branch || prof.institution) {
-    const eduParts = [
-      prof.degree,
-      prof.branch ? `in ${prof.branch}` : '',
-      prof.institution ? `at ${prof.institution}` : '',
-      prof.studyYear ? `(${prof.studyYear})` : '',
-      prof.expectedGraduationYear ? `Expected graduation: ${prof.expectedGraduationYear}` : '',
-    ].filter(Boolean);
-    const eduText = eduParts.join(' ');
+  const isSchoolStage = prof.learnerStage === 'class_10' || prof.learnerStage === 'class_11_12';
+  const isSelfTaught = prof.learnerStage === 'self_taught';
+
+  if (!isSelfTaught && (prof.degree || prof.branch || prof.institution || isSchoolStage || prof.schoolClass || prof.stream)) {
+    const eduText = (isSchoolStage || prof.schoolClass || prof.stream)
+      ? [
+          [prof.schoolClass?.trim() || (prof.learnerStage === 'class_10' ? 'Class 10' : 'Class 11/12'), prof.stream ? `(${prof.stream.toUpperCase()})` : ''].filter(Boolean).join(' '),
+          prof.institution ? `at ${prof.institution.trim()}` : '',
+          prof.expectedGraduationYear ? `(Expected: ${prof.expectedGraduationYear})` : '',
+        ].filter(Boolean).join(' ')
+      : [
+          prof.degree,
+          prof.branch ? `in ${prof.branch}` : '',
+          prof.institution ? `at ${prof.institution}` : '',
+          prof.studyYear ? `(${prof.studyYear})` : '',
+          prof.expectedGraduationYear ? `Expected graduation: ${prof.expectedGraduationYear}` : '',
+        ].filter(Boolean).join(' ');
+
     if (eduText.trim()) {
       facts.push({
         id: 'fact-profile-education',

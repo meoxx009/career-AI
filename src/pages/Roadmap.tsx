@@ -13,6 +13,7 @@ import {
   SourceLabel,
   ProgressPill,
   EmptyState,
+  LoadingState,
 } from '../components/DesignSystem';
 import {
   CheckCircle2,
@@ -24,7 +25,13 @@ import {
   Calendar,
   AlertCircle,
   X,
+  Sparkles,
+  ChevronDown,
+  ChevronUp,
+  Lightbulb,
 } from 'lucide-react';
+import { AIConsentBanner } from '../components/AIConsentBanner';
+import { DeterministicFallbackAdapter, type RoadmapTaskGuidanceOutput } from '../lib/ai-adapter';
 import {
   isTaskBlocked,
   sanitizeResourceUrl,
@@ -52,9 +59,23 @@ export const Roadmap: React.FC = () => {
     updateTaskActualWork,
     rescheduleRoadmap,
     showToast,
+    persistenceStatus,
+    retryLastSave,
+    authLoading,
+    isHydratingUserData,
+    guidanceRoadmapTaskWithAI,
+    consentGiven,
+    setConsentGiven,
   } = useCareer();
 
+  const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
   const [editingWorkTaskId, setEditingWorkTaskId] = useState<string | null>(null);
+  const [loadingGuidanceTaskId, setLoadingGuidanceTaskId] = useState<string | null>(null);
+  const [taskGuidanceMap, setTaskGuidanceMap] = useState<Record<string, RoadmapTaskGuidanceOutput>>({});
+  const [consentPromptTaskId, setConsentPromptTaskId] = useState<string | null>(null);
+  const [guidanceExpandedMap, setGuidanceExpandedMap] = useState<Record<string, boolean>>({});
+  const [guidanceNoticeMap, setGuidanceNoticeMap] = useState<Record<string, string | null>>({});
+
   const [workForm, setWorkForm] = useState({
     whatLearnerDid: '',
     ownContribution: '',
@@ -62,6 +83,63 @@ export const Roadmap: React.FC = () => {
     outcomeOrLimitation: '',
     projectUrl: '',
   });
+
+  const handleRequestGuidance = async (
+    task: typeof roadmapTasks[0],
+    overrideConsent?: boolean,
+    forceDeterministic = false
+  ) => {
+    const effectiveConsent = overrideConsent ?? consentGiven;
+    if (!forceDeterministic && !effectiveConsent) {
+      setConsentPromptTaskId(task.id);
+      return;
+    }
+    setConsentPromptTaskId(null);
+
+    // If already loaded, toggle expansion
+    if (taskGuidanceMap[task.id]) {
+      setGuidanceExpandedMap(prev => ({ ...prev, [task.id]: !prev[task.id] }));
+      return;
+    }
+
+    setLoadingGuidanceTaskId(task.id);
+    setGuidanceNoticeMap(prev => ({ ...prev, [task.id]: null }));
+
+    try {
+      const roleId = selectedRoleId || 1;
+      const roleName = selectedRole?.name || 'Target Role';
+      const guidanceInput = {
+        taskId: task.id,
+        taskTitle: task.title,
+        taskDeliverable: task.deliverable,
+        roleId,
+        roleName,
+        timeBudgetHours: task.scheduledHours || task.estimatedHours || 4,
+        consent: true as const,
+      };
+      const res = forceDeterministic
+        ? await new DeterministicFallbackAdapter().suggestRoadmapTaskGuidance(guidanceInput)
+        : await guidanceRoadmapTaskWithAI(guidanceInput);
+
+      if (res.data) {
+        setTaskGuidanceMap(prev => ({ ...prev, [task.id]: res.data }));
+        setGuidanceExpandedMap(prev => ({ ...prev, [task.id]: true }));
+      }
+
+      if (res.error) {
+        setGuidanceNoticeMap(prev => ({ ...prev, [task.id]: res.error?.userNotice || 'Guidance notice' }));
+        showToast(res.error.userNotice);
+      } else if (res.usedFallback) {
+        showToast('Deterministic task checklist loaded (offline fallback).');
+      } else {
+        showToast(`AI implementation guidance loaded for "${task.title}".`);
+      }
+    } catch {
+      setGuidanceNoticeMap(prev => ({ ...prev, [task.id]: 'AI assistant offline; showing deterministic baseline.' }));
+    } finally {
+      setLoadingGuidanceTaskId(null);
+    }
+  };
 
   const handleOpenWorkForm = (task: typeof roadmapTasks[0]) => {
     setEditingWorkTaskId(task.id);
@@ -165,6 +243,18 @@ export const Roadmap: React.FC = () => {
       setHoursError(res.error || 'Failed to reschedule. Your previous plan is still active.');
     }
   };
+
+  // Loading Guard during authenticated session/profile hydration
+  if ((authLoading || isHydratingUserData) && (!hasSelectedRole || !selectedRoleId)) {
+    return (
+      <div style={{ maxWidth: '800px', margin: '40px auto 80px', padding: '0 16px' }}>
+        <LoadingState
+          title="Loading your roadmap..."
+          message="Restoring your active career direction and milestone progress."
+        />
+      </div>
+    );
+  }
 
   // State A: No explicit role selected
   if (!hasSelectedRole || !selectedRoleId) {
@@ -272,103 +362,173 @@ export const Roadmap: React.FC = () => {
         </div>
       </header>
 
-      {/* Header Gap Summary Banner */}
-      {gapAnalysis && (
-        <DarkCard
+      {/* Cloud Save Pending Notice with Retry */}
+      {persistenceStatus === 'failed' && (
+        <div
+          role="alert"
           style={{
-            marginBottom: '28px',
-            padding: '20px 24px',
-            border: '1px solid var(--color-line-dark)',
-            background: 'linear-gradient(135deg, rgba(255, 109, 31, 0.08) 0%, var(--color-black-hole) 100%)',
+            padding: '12px 18px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'rgba(255, 139, 125, 0.12)',
+            border: '1px solid var(--color-danger)',
+            marginBottom: '24px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--color-tangerine)' }} />
-              <Eyebrow text={`GAP ANALYSIS SUMMARY / ${currentPath?.title.toUpperCase() || selectedRole.name.toUpperCase()}`} />
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.84rem', color: 'var(--color-linen)' }}>
+            <span style={{ color: 'var(--color-danger)', fontWeight: 700 }}>● Save Pending:</span>
+            <span>Cloud sync encountered an issue. Your progress is held locally and can be retried.</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => retryLastSave()}
+            className="button button-secondary"
+            style={{ fontSize: '0.76rem', padding: '4px 12px', minHeight: '30px' }}
+          >
+            Retry Save ↻
+          </button>
+        </div>
+      )}
+
+      {/* Detailed Diagnostics Accessible On Demand */}
+      {gapAnalysis && (
+        <div style={{ marginBottom: '24px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-start', alignItems: 'center', gap: '12px' }}>
             <button
               type="button"
-              onClick={() => navigate(`/paths/${currentPath?.slug || selectedRole.slug}`)}
-              className="button-text"
-              style={{ fontSize: '0.8rem', color: 'var(--color-tangerine)', fontWeight: 700 }}
+              onClick={() => setIsDiagnosticsOpen(prev => !prev)}
+              className="button button-secondary"
+              style={{
+                fontSize: '0.78rem',
+                padding: '6px 14px',
+                minHeight: '32px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                color: 'var(--color-linen)',
+                borderColor: isDiagnosticsOpen ? 'var(--color-tangerine)' : 'var(--color-line-dark)',
+              }}
+              aria-expanded={isDiagnosticsOpen}
+              aria-label="Toggle detailed skill diagnostics and prerequisite gaps"
             >
-              View Full Gap Analysis ↗
+              <span>{isDiagnosticsOpen ? '▴ Hide Detailed Diagnostics' : '▾ View Detailed Diagnostics & Gaps'}</span>
+              <span
+                style={{
+                  fontSize: '0.7rem',
+                  padding: '2px 7px',
+                  borderRadius: '999px',
+                  background: gapAnalysis.assessedGapsCount > 0 ? 'rgba(255, 109, 31, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                  color: gapAnalysis.assessedGapsCount > 0 ? 'var(--color-tangerine)' : 'var(--color-cotton)',
+                  fontWeight: 600,
+                }}
+              >
+                {gapAnalysis.assessedGapsCount} {gapAnalysis.assessedGapsCount === 1 ? 'gap' : 'gaps'}
+              </span>
             </button>
           </div>
 
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
-              gap: '16px',
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
-                Top Prerequisite Gap
-              </div>
-              <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-linen)', marginTop: '4px' }}>
-                {gapAnalysis.topPrerequisiteGap ? gapAnalysis.topPrerequisiteGap.skillName : 'None detected'}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
-                Assessed Gaps
-              </div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-tangerine)', marginTop: '4px' }}>
-                {gapAnalysis.assessedGapsCount}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
-                Unassessed Requirements
-              </div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-cotton)', marginTop: '4px' }}>
-                {gapAnalysis.unassessedRequirementsCount}
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
-                Evidenced Requirements
-              </div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-success)', marginTop: '4px' }}>
-                {gapAnalysis.evidencedRequirementsCount}
-              </div>
-            </div>
-          </div>
-
-          {/* Unassessed diagnostic notice if diagnostic assessment was never completed */}
-          {!gapAnalysis.hasDiagnosticEvidence && (
-            <div
+          {isDiagnosticsOpen && (
+            <DarkCard
               style={{
-                marginTop: '16px',
-                paddingTop: '12px',
-                borderTop: '1px solid var(--color-line-dark)',
-                fontSize: '0.78rem',
-                color: 'var(--color-cotton)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '10px',
+                marginTop: '12px',
+                padding: '20px 24px',
+                border: '1px solid var(--color-line-dark)',
+                background: 'linear-gradient(135deg, rgba(255, 109, 31, 0.08) 0%, var(--color-black-hole) 100%)',
               }}
             >
-              <span>{gapAnalysis.noDiagnosticMessage}</span>
-              <button
-                type="button"
-                onClick={() => navigate('/assessment')}
-                className="button button-secondary"
-                style={{ padding: '4px 10px', fontSize: '0.72rem', minHeight: '28px' }}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px', marginBottom: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: 'var(--color-tangerine)' }} />
+                  <Eyebrow text={`GAP ANALYSIS SUMMARY / ${currentPath?.title.toUpperCase() || selectedRole.name.toUpperCase()}`} />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(`/paths/${currentPath?.slug || selectedRole.slug}`)}
+                  className="button-text"
+                  style={{ fontSize: '0.8rem', color: 'var(--color-tangerine)', fontWeight: 700 }}
+                >
+                  View Full Gap Analysis ↗
+                </button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 180px), 1fr))',
+                  gap: '16px',
+                }}
               >
-                Take Diagnostic ↗
-              </button>
-            </div>
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
+                    Top Prerequisite Gap
+                  </div>
+                  <div style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--color-linen)', marginTop: '4px' }}>
+                    {gapAnalysis.topPrerequisiteGap ? gapAnalysis.topPrerequisiteGap.skillName : 'None detected'}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
+                    Assessed Gaps
+                  </div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-tangerine)', marginTop: '4px' }}>
+                    {gapAnalysis.assessedGapsCount}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
+                    Unassessed Requirements
+                  </div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-cotton)', marginTop: '4px' }}>
+                    {gapAnalysis.unassessedRequirementsCount}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--color-muted-light)', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>
+                    Evidenced Requirements
+                  </div>
+                  <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--color-success)', marginTop: '4px' }}>
+                    {gapAnalysis.evidencedRequirementsCount}
+                  </div>
+                </div>
+              </div>
+
+              {/* Unassessed diagnostic notice if diagnostic assessment was never completed */}
+              {!gapAnalysis.hasDiagnosticEvidence && (
+                <div
+                  style={{
+                    marginTop: '16px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--color-line-dark)',
+                    fontSize: '0.78rem',
+                    color: 'var(--color-cotton)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                  }}
+                >
+                  <span>{gapAnalysis.noDiagnosticMessage}</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/assessment')}
+                    className="button button-secondary"
+                    style={{ padding: '4px 10px', fontSize: '0.72rem', minHeight: '28px' }}
+                  >
+                    Take Diagnostic ↗
+                  </button>
+                </div>
+              )}
+            </DarkCard>
           )}
-        </DarkCard>
+        </div>
       )}
 
       {/* Progress Metric Banner — Separated Plan Completion vs Skill Evidence */}
@@ -491,7 +651,7 @@ export const Roadmap: React.FC = () => {
                 </span>
               </div>
               <span style={{ fontSize: '0.8rem', color: 'var(--color-cotton)' }}>
-                Target: {nextPendingTask.deliverable} · {nextPendingTask.estimatedHours}h
+                Target: {nextPendingTask.deliverable} · {nextPendingTask.scheduledHours ?? nextPendingTask.estimatedHours}h
               </span>
             </div>
           )}
@@ -499,7 +659,7 @@ export const Roadmap: React.FC = () => {
             const weekTasks = tasksByWeek[weekNum];
             const isWeekAllComplete = weekTasks.every(t => t.status === 'completed');
             const isCurrentWeek = weekNum === activeWeek && !isWeekAllComplete;
-            const weekHours = weekTasks.reduce((acc, t) => acc + t.estimatedHours, 0);
+            const weekHours = weekTasks.reduce((acc, t) => acc + (t.scheduledHours ?? t.estimatedHours), 0);
 
             return (
               <DarkCard
@@ -703,6 +863,7 @@ export const Roadmap: React.FC = () => {
                                 href={safeUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="button-text"
                                 style={{ fontSize: '0.78rem', color: 'var(--color-tangerine)' }}
                               >
@@ -715,6 +876,169 @@ export const Roadmap: React.FC = () => {
                               Verifiable deliverable · Official offline/course notes
                             </div>
                           )}
+
+                          {/* Help with this task action */}
+                          <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleRequestGuidance(task)}
+                              disabled={loadingGuidanceTaskId === task.id}
+                              className="button-text"
+                              style={{
+                                fontSize: '0.78rem',
+                                color: 'var(--color-tangerine)',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                background: 'rgba(255, 109, 31, 0.08)',
+                                padding: '5px 12px',
+                                borderRadius: 'var(--radius-pill)',
+                                border: '1px solid rgba(255, 109, 31, 0.25)',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <Sparkles size={13} aria-hidden="true" />
+                              <span>
+                                {loadingGuidanceTaskId === task.id
+                                  ? 'Generating guidance...'
+                                  : taskGuidanceMap[task.id]
+                                  ? (guidanceExpandedMap[task.id] ? 'Hide Task Guidance' : 'View Task Guidance')
+                                  : 'Help with this task ↗'}
+                              </span>
+                              {taskGuidanceMap[task.id] && (
+                                guidanceExpandedMap[task.id] ? <ChevronUp size={12} /> : <ChevronDown size={12} />
+                              )}
+                            </button>
+                          </div>
+
+                          {/* Inline Consent Banner for Roadmap Task Guidance */}
+                          {consentPromptTaskId === task.id && (
+                            <div style={{ marginTop: '10px', marginBottom: '10px' }}>
+                              <AIConsentBanner
+                                featureName="Roadmap Task Guidance"
+                                dataDescription={`Sends milestone title ("${task.title}"), deliverable requirement ("${task.deliverable}"), and target role name. No source code, personal identity, or private resume data is ever sent.`}
+                                onGrantConsent={() => {
+                                  setConsentGiven(true);
+                                  handleRequestGuidance(task, true);
+                                }}
+                                onUseDeterministic={() => {
+                                  setConsentPromptTaskId(null);
+                                  handleRequestGuidance(task, false, true);
+                                }}
+                                onCancel={() => {
+                                  setConsentPromptTaskId(null);
+                                }}
+                              />
+                            </div>
+                          )}
+
+                          {/* Guidance Notice if available */}
+                          {guidanceNoticeMap[task.id] && (
+                            <div
+                              style={{
+                                marginTop: '10px',
+                                padding: '8px 12px',
+                                background: 'rgba(255, 109, 31, 0.08)',
+                                border: '1px solid rgba(255, 109, 31, 0.25)',
+                                borderRadius: 'var(--radius-sm)',
+                                fontSize: '0.76rem',
+                                color: 'var(--color-cotton)',
+                              }}
+                            >
+                              {guidanceNoticeMap[task.id]}
+                            </div>
+                          )}
+
+                          {/* Guidance Display Card */}
+                          {taskGuidanceMap[task.id] && guidanceExpandedMap[task.id] && (() => {
+                            const guidance = taskGuidanceMap[task.id];
+                            const isRealAi = guidance.mode === 'ai';
+                            return (
+                              <div
+                                style={{
+                                  marginTop: '12px',
+                                  background: 'var(--color-black-hole)',
+                                  border: '1px solid rgba(255, 109, 31, 0.3)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  padding: '14px 16px',
+                                }}
+                              >
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <Lightbulb size={14} color="var(--color-tangerine)" />
+                                    <span style={{ fontSize: '0.78rem', fontWeight: 800, color: 'var(--color-linen)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                      Implementation Guidance
+                                    </span>
+                                  </div>
+                                  <span
+                                    style={{
+                                      fontSize: '0.68rem',
+                                      padding: '2px 8px',
+                                      borderRadius: 'var(--radius-pill)',
+                                      background: isRealAi ? 'rgba(255, 109, 31, 0.15)' : 'rgba(250, 243, 225, 0.1)',
+                                      color: isRealAi ? 'var(--color-tangerine)' : 'var(--color-cotton)',
+                                      border: isRealAi ? '1px solid var(--color-tangerine)' : '1px solid var(--color-line-dark)',
+                                      fontWeight: 700,
+                                    }}
+                                  >
+                                    {isRealAi ? 'AI suggestion — review before using' : 'Deterministic Checklist / Fallback'}
+                                  </span>
+                                 </div>
+
+                                {(() => {
+                                  const approachText = guidance.recommendedApproach || (guidance as { approach?: string }).approach || '';
+                                  const checklistItems: string[] = guidance.practicalChecklist || (guidance as { checklist?: string[] }).checklist || [];
+                                  const pitfallItems: string[] = guidance.pitfallsToAvoid || (guidance as { pitfalls?: string[] }).pitfalls || [];
+
+                                  return (
+                                    <>
+                                      <p style={{ margin: '0 0 10px', fontSize: '0.82rem', color: 'var(--color-linen)', lineHeight: 1.5 }}>
+                                        <strong>Approach: </strong>{approachText}
+                                      </p>
+
+                                      {checklistItems.length > 0 && (
+                                        <div style={{ marginBottom: '10px' }}>
+                                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--color-cotton)', textTransform: 'uppercase', marginBottom: '6px' }}>
+                                            Practical Checklist:
+                                          </div>
+                                          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.78rem', color: 'var(--color-linen)', lineHeight: 1.5 }}>
+                                            {checklistItems.map((step: string, idx: number) => (
+                                              <li key={idx} style={{ marginBottom: '3px' }}>{step}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      )}
+
+                                      {pitfallItems.length > 0 && (
+                                        <div style={{ marginBottom: '10px' }}>
+                                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#e67e22', textTransform: 'uppercase', marginBottom: '6px' }}>
+                                            Pitfalls & Trade-offs:
+                                          </div>
+                                          <ul style={{ margin: 0, paddingLeft: '18px', fontSize: '0.78rem', color: 'var(--color-muted-light)', lineHeight: 1.5 }}>
+                                            {pitfallItems.map((pitfall: string, idx: number) => (
+                                              <li key={idx} style={{ marginBottom: '3px' }}>{pitfall}</li>
+                                            ))}
+                                          </ul>
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
+
+                                {guidance.nextAction && (
+                                  <div style={{ fontSize: '0.76rem', color: 'var(--color-cotton)', background: 'rgba(255, 255, 255, 0.04)', padding: '6px 10px', borderRadius: '4px' }}>
+                                    <strong style={{ color: 'var(--color-tangerine)' }}>Immediate Next Step: </strong>
+                                    {guidance.nextAction}
+                                  </div>
+                                )}
+
+                                <div style={{ marginTop: '8px', fontSize: '0.68rem', color: 'var(--color-muted-light)', fontStyle: 'italic' }}>
+                                  Milestone status, schedule, and curated resources are unaffected by AI guidance.
+                                </div>
+                              </div>
+                            );
+                          })()}
 
                           {/* Low-Friction Accomplishment Capture (Prompt 5) */}
                           {isDone && (

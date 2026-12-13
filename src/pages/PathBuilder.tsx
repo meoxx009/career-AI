@@ -87,9 +87,13 @@ export const PathBuilder: React.FC = () => {
     setExpandedCurriculumSlug((prev) => (prev === slug ? null : slug));
   };
 
-  const handleSelectPath = (path: CareerPath) => {
-    setSelectedRoleId(path.numericId);
-    showToast(`Active career path set to ${path.title}.`);
+  const handleSelectPath = async (path: CareerPath) => {
+    const saved = await setSelectedRoleId(path.numericId);
+    if (saved) {
+      showToast(`Active career path set to ${path.title}.`);
+    } else {
+      showToast(`Active career path set locally to ${path.title}; cloud sync failed and can be retried.`);
+    }
   };
 
   return (

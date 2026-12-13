@@ -28,14 +28,18 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerButtonRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listboxRef = useRef<HTMLDivElement>(null);
+
+  const totalRolesCount = CAREER_CATALOGUE.length;
 
   const categoryTabs = useMemo(() => [
-    { id: 'all' as const, label: 'All Roles', count: CAREER_CATALOGUE.length },
+    { id: 'all' as const, label: 'All Roles', count: totalRolesCount },
     { id: 'software_engineering' as const, label: 'Software & Systems', count: CAREER_CATALOGUE.filter(p => p.category === 'software_engineering').length },
     { id: 'data_ai' as const, label: 'Data & AI', count: CAREER_CATALOGUE.filter(p => p.category === 'data_ai').length },
     { id: 'design_product' as const, label: 'Design & Product', count: CAREER_CATALOGUE.filter(p => p.category === 'design_product').length },
-  ], []);
+  ], [totalRolesCount]);
 
   // Active role
   const activePath = useMemo(() => {
@@ -64,7 +68,15 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
     return list;
   }, [activeCategory, searchQuery]);
 
-  // Focus search input when dropdown opens (unless mobile touch)
+  // Derived safe highlighted index clamped within bounds without causing cascading re-renders
+  const safeHighlightedIndex =
+    filteredRoles.length === 0
+      ? 0
+      : highlightedIndex >= filteredRoles.length || highlightedIndex < 0
+      ? 0
+      : highlightedIndex;
+
+  // Focus search input when dropdown opens on non-touch devices
   useEffect(() => {
     if (isOpen) {
       const isTouch = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
@@ -85,7 +97,7 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
     };
     if (isOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
-      document.addEventListener('touchstart', handleOutsideClick);
+      document.addEventListener('touchstart', handleOutsideClick, { passive: true });
       document.addEventListener('pointerdown', handleOutsideClick);
     }
     return () => {
@@ -94,6 +106,26 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
       document.removeEventListener('pointerdown', handleOutsideClick);
     };
   }, [isOpen]);
+
+  const handleSelect = (roleId: number) => {
+    onSelectRole(roleId);
+    setIsOpen(false);
+    setSearchQuery('');
+    // Return focus to the main trigger button
+    setTimeout(() => {
+      triggerButtonRef.current?.focus();
+    }, 0);
+  };
+
+  // Scroll highlighted item into view if out of visible bounds
+  useEffect(() => {
+    if (isOpen && listboxRef.current && filteredRoles.length > 0) {
+      const activeOption = listboxRef.current.querySelector<HTMLElement>(`[data-index="${safeHighlightedIndex}"]`);
+      if (activeOption && typeof activeOption.scrollIntoView === 'function') {
+        activeOption.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }, [safeHighlightedIndex, isOpen, filteredRoles.length]);
 
   // Handle keyboard navigation
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -108,6 +140,7 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
     if (e.key === 'Escape') {
       e.preventDefault();
       setIsOpen(false);
+      triggerButtonRef.current?.focus();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setHighlightedIndex((prev) => (prev + 1) % Math.max(1, filteredRoles.length));
@@ -118,16 +151,10 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
       );
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (filteredRoles[highlightedIndex]) {
-        handleSelect(filteredRoles[highlightedIndex].numericId);
+      if (filteredRoles[safeHighlightedIndex]) {
+        handleSelect(filteredRoles[safeHighlightedIndex].numericId);
       }
     }
-  };
-
-  const handleSelect = (roleId: number) => {
-    onSelectRole(roleId);
-    setIsOpen(false);
-    setSearchQuery('');
   };
 
   const getCategoryIcon = (category: string) => {
@@ -178,22 +205,24 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
             {label}
           </label>
           <span style={{ fontSize: '0.74rem', color: 'var(--color-muted-light)' }}>
-            33 validated paths
+            {totalRolesCount} validated paths
           </span>
         </div>
       )}
 
       {/* Main Trigger Button */}
       <button
+        ref={triggerButtonRef}
         type="button"
         id={id}
         onClick={() => setIsOpen(!isOpen)}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
+        aria-controls={isOpen ? `${id}-dialog` : undefined}
         aria-label={
           activePath
-            ? `Current role: ${activePath.title}. Click to search and select from 33 career paths.`
-            : 'No role selected. Click to choose from 33 career paths.'
+            ? `Current role: ${activePath.title}. Click to search and select from ${totalRolesCount} career paths.`
+            : `No role selected. Click to choose from ${totalRolesCount} career paths.`
         }
         style={{
           width: '100%',
@@ -276,7 +305,7 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
                   Choose a career direction...
                 </span>
                 <p style={{ margin: '2px 0 0', fontSize: '0.74rem', color: 'var(--color-cotton)' }}>
-                  Select from 33 validated engineering, data, and design paths
+                  Select from {totalRolesCount} validated engineering, data, and design paths
                 </p>
               </div>
             )}
@@ -315,6 +344,7 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
       {/* Dropdown Popover */}
       {isOpen && (
         <div
+          id={`${id}-dialog`}
           role="dialog"
           aria-label="Career Path Selection Menu"
           style={{
@@ -328,10 +358,14 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
             borderRadius: 'var(--radius-md)',
             boxShadow: '0 16px 36px rgba(0, 0, 0, 0.65)',
             padding: '16px',
-            maxHeight: 'min(420px, 70vh)',
+            maxHeight: 'min(460px, 75vh)',
+            maxWidth: '100%',
+            boxSizing: 'border-box',
             display: 'flex',
             flexDirection: 'column',
             gap: '12px',
+            overflowY: 'auto',
+            WebkitOverflowScrolling: 'touch',
           }}
         >
           {/* Search Box */}
@@ -350,12 +384,21 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
             <input
               ref={searchInputRef}
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={isOpen}
+              aria-controls={`${id}-listbox`}
+              aria-activedescendant={
+                isOpen && filteredRoles[safeHighlightedIndex]
+                  ? `${id}-option-${filteredRoles[safeHighlightedIndex].numericId}`
+                  : undefined
+              }
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
                 setHighlightedIndex(0);
               }}
-              placeholder="Search 33 roles by title, skill, or keyword (e.g. AI, React, Docker)..."
+              placeholder={`Search ${totalRolesCount} roles by title, skill, or keyword (e.g. AI, React, Docker)...`}
               aria-label="Search career roles"
               style={{
                 width: '100%',
@@ -439,11 +482,14 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
 
           {/* Roles Listbox */}
           <div
+            ref={listboxRef}
+            id={`${id}-listbox`}
             role="listbox"
             aria-label="Career roles"
             style={{
               overflowY: 'auto',
-              maxHeight: '240px',
+              maxHeight: 'min(240px, 45vh)',
+              WebkitOverflowScrolling: 'touch',
               display: 'flex',
               flexDirection: 'column',
               gap: '4px',
@@ -452,11 +498,13 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
           >
             {filteredRoles.map((path, idx) => {
               const isSelected = path.numericId === selectedRoleId;
-              const isHighlighted = idx === highlightedIndex;
+              const isHighlighted = idx === safeHighlightedIndex;
 
               return (
                 <button
                   key={path.numericId}
+                  id={`${id}-option-${path.numericId}`}
+                  data-index={idx}
                   type="button"
                   role="option"
                   aria-selected={isSelected}
@@ -560,7 +608,7 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
             )}
           </div>
 
-          {/* Quick Starter Roles Footer */}
+          {/* Roles Count & Selection Status Footer */}
           <div
             style={{
               paddingTop: '10px',
@@ -574,35 +622,12 @@ export const RoleSelector: React.FC<RoleSelectorProps> = ({
               color: 'var(--color-muted-light)',
             }}
           >
-            <span>Core Starters:</span>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button
-                type="button"
-                onClick={() => handleSelect(1)}
-                className="button-text"
-                style={{ fontSize: '0.72rem', color: 'var(--color-cotton)' }}
-              >
-                Backend
-              </button>
-              <span>•</span>
-              <button
-                type="button"
-                onClick={() => handleSelect(2)}
-                className="button-text"
-                style={{ fontSize: '0.72rem', color: 'var(--color-cotton)' }}
-              >
-                Frontend
-              </button>
-              <span>•</span>
-              <button
-                type="button"
-                onClick={() => handleSelect(3)}
-                className="button-text"
-                style={{ fontSize: '0.72rem', color: 'var(--color-cotton)' }}
-              >
-                Data Analyst
-              </button>
-            </div>
+            <span>
+              Showing {filteredRoles.length} of {totalRolesCount} validated paths
+            </span>
+            <span style={{ color: activePath ? 'var(--color-tangerine)' : 'var(--color-cotton)', fontWeight: 600 }}>
+              {activePath ? `Selected: ${activePath.title}` : 'None Selected'}
+            </span>
           </div>
         </div>
       )}

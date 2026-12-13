@@ -40,12 +40,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
 
   const navLinks = [
     { to: '/', label: 'Overview' },
+    { to: '/dashboard', label: 'Dashboard' },
     { to: '/paths', label: 'Paths' },
-    { to: '/assessment', label: 'Assessment' },
     { to: '/roadmap', label: 'Roadmap' },
     { to: '/practice', label: 'Practice' },
+    { to: '/assessment', label: 'Assessment' },
     { to: '/resume', label: 'Resume Lab' },
-    { to: '/dashboard', label: 'Dashboard' },
     { to: '/settings', label: 'Settings' },
   ];
 
@@ -81,45 +81,47 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
           )}
         </div>
 
-        {/* Desktop Primary Navigation */}
-        <nav className="top-nav" aria-label="Primary navigation">
-          {navLinks.map(link => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              className={({ isActive }) => (isActive ? 'active' : '')}
-            >
-              {link.label}
-            </NavLink>
-          ))}
-        </nav>
+        {/* Desktop Primary Navigation (internal routes only) */}
+        {!isLanding && (
+          <nav className="top-nav" aria-label="Primary navigation">
+            {navLinks.map(link => (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                className={({ isActive }) => (isActive ? 'active' : '')}
+              >
+                {link.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           {isLanding ? (
-            /* Landing: clean primary action + explore demo */
+            /* Landing: public brand + authentication actions only */
             <>
               {authLoading ? (
-                <div style={{ width: '60px', height: '24px' }} aria-hidden="true" />
+                <div style={{ width: '140px', height: '44px' }} aria-hidden="true" />
               ) : isAuthenticated ? (
                 <NavbarProfile />
               ) : (
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('signin')}
-                  className="button-text"
-                  style={{ fontSize: '0.74rem', color: 'var(--color-cotton)' }}
-                  aria-label="Sign in to CareerAI"
-                >
-                  Sign In
-                </button>
+                <div className="landing-auth-actions">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signin')}
+                    className="button button-secondary landing-auth-btn"
+                  >
+                    Log In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('signup')}
+                    className="button button-primary landing-auth-btn"
+                  >
+                    Sign Up
+                  </button>
+                </div>
               )}
-              <Link
-                to="/onboarding"
-                className="header-button"
-                style={{ textDecoration: 'none' }}
-              >
-                Find my direction →
-              </Link>
             </>
           ) : (
             /* Internal routes: show user profile trigger, demo reset, profile link */
@@ -164,22 +166,24 @@ export const AppShell: React.FC<AppShellProps> = ({ children, toastMessage = nul
             </>
           )}
 
-          {/* Accessible Mobile Menu Toggle Button */}
-          <button
-            className="mobile-menu-btn"
-            type="button"
-            aria-expanded={mobileMenuOpen}
-            aria-controls="mobile-nav-dialog"
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          >
-            {mobileMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
-          </button>
+          {/* Accessible Mobile Menu Toggle Button (internal routes only) */}
+          {!isLanding && (
+            <button
+              className="mobile-menu-btn"
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-nav-dialog"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            >
+              {mobileMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Accessible Mobile Navigation Drawer & Backdrop */}
-      {mobileMenuOpen && (
+      {/* Accessible Mobile Navigation Drawer & Backdrop (internal routes only) */}
+      {!isLanding && mobileMenuOpen && (
         <>
           <div
             className="mobile-nav-backdrop"

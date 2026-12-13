@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { CareerProvider, useCareer } from '../context/CareerContext';
 import { AppShell } from '../components/AppShell';
@@ -62,25 +62,90 @@ describe('Navbar Profile Experience & Authentication States', () => {
   });
 
   describe('A. Unauthenticated State', () => {
-    it('renders original Sign In button and Find my direction link on landing page', () => {
+    it('renders only CareerAI branding and Log In / Sign Up actions in landing navbar', () => {
       renderAppWithShell('/');
 
-      const signInBtn = screen.getByRole('button', { name: /sign in to careerai/i });
-      expect(signInBtn).toBeInTheDocument();
+      const header = screen.getByRole('banner');
+      const headerScope = within(header);
 
-      const findDirectionLink = screen.getByRole('link', { name: /find my direction/i });
-      expect(findDirectionLink).toBeInTheDocument();
-      expect(findDirectionLink.getAttribute('href')).toBe('/onboarding');
+      expect(headerScope.getByRole('link', { name: /careerai home/i })).toBeInTheDocument();
+
+      const logInBtn = headerScope.getByRole('button', { name: /^log in$/i });
+      const signUpBtn = headerScope.getByRole('button', { name: /^sign up$/i });
+      expect(logInBtn).toBeInTheDocument();
+      expect(signUpBtn).toBeInTheDocument();
+      expect(logInBtn.className).toContain('button-secondary');
+      expect(signUpBtn.className).toContain('button-primary');
+
+      for (const removedLabel of [
+        'Overview',
+        'Paths',
+        'Assessment',
+        'Roadmap',
+        'Practice',
+        'Resume Lab',
+        'Dashboard',
+        'Settings',
+        'Find my direction',
+      ]) {
+        expect(headerScope.queryByText(new RegExp(removedLabel, 'i'))).not.toBeInTheDocument();
+      }
+      expect(headerScope.queryByRole('button', { name: /open navigation menu/i })).not.toBeInTheDocument();
+    });
+
+    it('opens AuthModal in signup mode when clicking Sign Up on landing page', () => {
+      renderAppWithShell('/');
+
+      fireEvent.click(screen.getByRole('button', { name: /^sign up$/i }));
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/Create Your Account/i)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText(/Confirm Password/i)).toBeInTheDocument();
+    });
+
+    it('opens AuthModal in signin mode when clicking Log In on landing page', () => {
+      renderAppWithShell('/');
+
+      fireEvent.click(screen.getByRole('button', { name: /^log in$/i }));
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/Sign In to CareerAI/i)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText(/Email Address/i)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText(/Password/i)).toBeInTheDocument();
+    });
+
+    it('preserves full internal navigation links and actions on internal routes', () => {
+      renderAppWithShell('/dashboard');
+
+      const header = screen.getByRole('banner');
+      const headerScope = within(header);
+
+      for (const internalLabel of [
+        'Overview',
+        'Paths',
+        'Assessment',
+        'Roadmap',
+        'Practice',
+        'Resume Lab',
+        'Dashboard',
+        'Settings',
+      ]) {
+        expect(headerScope.getByRole('link', { name: internalLabel })).toBeInTheDocument();
+      }
+
+      expect(headerScope.getByRole('link', { name: /^profile$/i })).toBeInTheDocument();
+      expect(headerScope.getByRole('button', { name: /sign in to careerai/i })).toBeInTheDocument();
+      expect(headerScope.getByRole('button', { name: /open navigation menu/i })).toBeInTheDocument();
     });
   });
 
   describe('B. Authenticated State & Profile Trigger', () => {
-    it('replaces only Sign In with the profile trigger and keeps Find my direction intact', async () => {
+    it('replaces auth buttons with the profile trigger without exposing internal nav on landing', async () => {
       renderAppWithShell('/');
 
       // Initially unauthenticated
-      expect(screen.getByRole('button', { name: /sign in to careerai/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /find my direction/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^log in$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^sign up$/i })).toBeInTheDocument();
 
       // Sign in user
       fireEvent.click(screen.getByTestId('test-signin-btn'));
@@ -89,16 +154,17 @@ describe('Navbar Profile Experience & Authentication States', () => {
         expect(screen.getByTestId('auth-state').textContent).toBe('authenticated');
       });
 
-      // "Sign In" button is replaced by profile trigger
-      expect(screen.queryByRole('button', { name: /sign in to careerai/i })).not.toBeInTheDocument();
+      // Auth buttons are replaced by profile trigger
+      expect(screen.queryByRole('button', { name: /^log in$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^sign up$/i })).not.toBeInTheDocument();
 
       const profileTrigger = screen.getByRole('button', { name: /user profile menu/i });
       expect(profileTrigger).toBeInTheDocument();
 
-      // "Find my direction →" link remains present and unaltered
-      const findDirectionLink = screen.getByRole('link', { name: /find my direction/i });
-      expect(findDirectionLink).toBeInTheDocument();
-      expect(findDirectionLink.getAttribute('href')).toBe('/onboarding');
+      // Internal navigation remains absent from landing navbar
+      const headerScope = within(screen.getByRole('banner'));
+      expect(headerScope.queryByRole('link', { name: /find my direction/i })).not.toBeInTheDocument();
+      expect(headerScope.queryByRole('link', { name: /dashboard/i })).not.toBeInTheDocument();
     });
 
     it('opens profile popover on clicking profile trigger and displays view mode details', async () => {
@@ -214,7 +280,7 @@ describe('Navbar Profile Experience & Authentication States', () => {
   });
 
   describe('D. Sign-Out Behavior & Keyboard Accessibility', () => {
-    it('signing out from the profile popover clears session and restores original Sign In option', async () => {
+    it('signing out from the profile popover clears session and restores Log In and Sign Up options', async () => {
       renderAppWithShell('/');
 
       fireEvent.click(screen.getByTestId('test-signin-btn'));
@@ -236,9 +302,9 @@ describe('Navbar Profile Experience & Authentication States', () => {
       // Profile popover is closed
       expect(screen.queryByRole('dialog', { name: /account details and settings/i })).not.toBeInTheDocument();
 
-      // Original Sign In button is restored
-      expect(screen.getByRole('button', { name: /sign in to careerai/i })).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /find my direction/i })).toBeInTheDocument();
+      // Log In and Sign Up buttons are restored
+      expect(screen.getByRole('button', { name: /^log in$/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^sign up$/i })).toBeInTheDocument();
     });
 
     it('pressing Escape key closes the profile popover', async () => {

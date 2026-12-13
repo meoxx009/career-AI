@@ -48,6 +48,7 @@ export const UserProfileSchema = z.object({
   expectedGraduationYear: z.string().optional(),
   branch: z.string(),
   studyYear: z.string(),
+  learningStatus: z.string().optional(),
   hoursPerWeek: z.number().min(1).max(168),
   preferredRoles: z.array(z.string()),
   preferredRoleIds: z.array(z.number()).optional(),
@@ -77,6 +78,19 @@ export const ResumeSourceFactSchema = z.object({
   evidenceSnippet: z.string().optional(),
   deliverable: z.string().optional(),
   verifiedAt: z.string().optional(),
+  userId: z.string().optional(),
+  roleId: z.number().optional(),
+  roleName: z.string().optional(),
+  milestoneId: z.string().optional(),
+  parentMilestoneId: z.string().optional(),
+  sourceRef: z.string().optional(),
+  completedAt: z.string().optional(),
+  actualWork: z.record(z.string(), z.any()).optional(),
+  sourceStatus: z.enum(['self_reported', 'confirmed', 'reviewed']).optional(),
+  inclusionStatus: z.enum(['included', 'dismissed', 'pending_review', 'outdated']).optional(),
+  manualEdit: z.string().optional(),
+  isOutdated: z.boolean().optional(),
+  isSegmentPartial: z.boolean().optional(),
 });
 
 export const ResumeDocumentSchema = z.object({

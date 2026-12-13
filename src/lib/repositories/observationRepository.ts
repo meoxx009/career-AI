@@ -58,9 +58,13 @@ export class LocalObservationRepository implements IObservationRepository {
   }
 }
 
+function isUuid(val: string | null | undefined): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
 export class SupabaseObservationRepository implements IObservationRepository {
   async getObservations(userId: string): Promise<RepositoryResult<Record<number, number | null>>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalObservationRepository().getObservations(userId);
     }
 
@@ -98,7 +102,7 @@ export class SupabaseObservationRepository implements IObservationRepository {
     userId: string,
     observations: Array<{ skillId: number; value: number | null; source: string }>
   ): Promise<RepositoryResult<void>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalObservationRepository().saveObservationsBatch(userId, observations);
     }
 

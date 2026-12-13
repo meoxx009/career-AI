@@ -52,19 +52,13 @@ export function calculatePlanProgress(tasks: RoadmapTask[]): PlanProgress {
 
   // Hours: use scheduledHours for segments (avoids counting parent estimatedHours multiple times)
   const totalHours = tasks.reduce((sum, t) => {
-    if (t.parentTaskId !== undefined) {
-      return sum + (t.scheduledHours ?? t.estimatedHours);
-    }
-    return sum + t.estimatedHours;
+    return sum + (t.scheduledHours !== undefined ? t.scheduledHours : t.estimatedHours);
   }, 0);
 
   const completedHours = tasks
     .filter(t => t.status === 'completed')
     .reduce((sum, t) => {
-      if (t.parentTaskId !== undefined) {
-        return sum + (t.scheduledHours ?? t.estimatedHours);
-      }
-      return sum + t.estimatedHours;
+      return sum + (t.scheduledHours !== undefined ? t.scheduledHours : t.estimatedHours);
     }, 0);
 
   return {

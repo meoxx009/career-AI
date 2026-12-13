@@ -35,14 +35,21 @@ export class LocalProfileRepository implements IProfileRepository {
       }
       const isUserScoped = Boolean(profile.id && !profile.id.startsWith('guest'));
       if (isUserScoped) {
-        window.localStorage.setItem(`career_ai_profile_${profile.id}`, JSON.stringify(profile));
+        const key = `career_ai_profile_${profile.id}`;
+        const raw = window.localStorage.getItem(key);
+        const existing = raw ? JSON.parse(raw) : {};
+        const merged = { ...EMPTY_PROFILE, ...existing, ...profile };
+        window.localStorage.setItem(key, JSON.stringify(merged));
+        return { data: merged, error: null };
       } else {
         const raw = window.localStorage.getItem(this.storageKey);
         const state = raw ? JSON.parse(raw) : {};
-        state.profile = profile;
+        const existing = state.profile || {};
+        const merged = { ...EMPTY_PROFILE, ...existing, ...profile };
+        state.profile = merged;
         window.localStorage.setItem(this.storageKey, JSON.stringify(state));
+        return { data: merged, error: null };
       }
-      return { data: profile, error: null };
     } catch (err) {
       return { data: null, error: String(err) };
     }
@@ -60,9 +67,13 @@ export class LocalProfileRepository implements IProfileRepository {
   }
 }
 
+function isUuid(val: string | null | undefined): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
 export class SupabaseProfileRepository implements IProfileRepository {
   async getProfile(userId: string): Promise<RepositoryResult<UserProfile>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalProfileRepository().getProfile(userId);
     }
 
@@ -96,7 +107,8 @@ export class SupabaseProfileRepository implements IProfileRepository {
         institution: data.institution || undefined,
         expectedGraduationYear: data.expected_graduation_year || undefined,
         branch: data.branch || '',
-        studyYear: data.study_year ? String(data.study_year) : '',
+        studyYear: data.learning_status || (data.study_year ? String(data.study_year) : ''),
+        learningStatus: data.learning_status || undefined,
         hoursPerWeek: data.hours_per_week ? Number(data.hours_per_week) : 8,
         preferredRoles: data.preferred_roles || [],
         preferredRoleIds: (() => {
@@ -135,54 +147,98 @@ export class SupabaseProfileRepository implements IProfileRepository {
   }
 
   async upsertProfile(profile: UserProfile): Promise<RepositoryResult<UserProfile>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(profile.id)) {
       return new LocalProfileRepository().upsertProfile(profile);
     }
 
     try {
-      const studyYearNum = profile.studyYear ? parseInt(profile.studyYear, 10) : null;
-      const hoursNum = profile.hoursPerWeek ? Number(profile.hoursPerWeek) : null;
-      const resolvedTargetRoleSlug = profile.targetRoleSlug || (profile.targetRoleId ? getCareerPathById(profile.targetRoleId)?.slug : null) || null;
+      // 1. Fetch existing profile to merge and prevent erasing unrelated fields during partial updates
+      let existingProfile: UserProfile = EMPTY_PROFILE;
+      const existingRes = await this.getProfile(profile.id);
+      if (existingRes.data && existingRes.data.id) {
+        existingProfile = existingRes.data;
+      }
+
+      // 2. Merge existing with incoming changes
+      const merged: UserProfile = {
+        ...existingProfile,
+        ...profile,
+      };
+
+      const studyYearText = profile.learningStatus || profile.studyYear || existingProfile.learningStatus || existingProfile.studyYear || '';
+      const studyYearNum = parseInt(studyYearText, 10);
+      const validStudyYear = !isNaN(studyYearNum) && studyYearNum >= 1 && studyYearNum <= 8 ? studyYearNum : null;
+
+      const hoursNum = typeof merged.hoursPerWeek === 'number' && !isNaN(merged.hoursPerWeek) ? merged.hoursPerWeek : 8;
+      const hasIncomingRoleId = Object.prototype.hasOwnProperty.call(profile, 'targetRoleId');
+      const hasIncomingRoleSlug = Object.prototype.hasOwnProperty.call(profile, 'targetRoleSlug');
+      const targetRoleId = hasIncomingRoleId ? profile.targetRoleId : existingProfile.targetRoleId;
+      const resolvedTargetRoleSlug = hasIncomingRoleSlug
+        ? profile.targetRoleSlug || null
+        : hasIncomingRoleId
+        ? (targetRoleId ? getCareerPathById(targetRoleId)?.slug || null : null)
+        : (existingProfile.targetRoleSlug || (targetRoleId ? getCareerPathById(targetRoleId)?.slug || null : null));
 
       const payload = {
-        id: profile.id,
-        display_name: profile.displayName || null,
-        username: profile.username || null,
-        contact_email: profile.contactEmail || null,
-        profile_image_url: profile.profileImageUrl || null,
-        profile_image_storage_key: profile.profileImageStorageKey || null,
-        learner_stage: profile.learnerStage || null,
-        school_class: profile.schoolClass || null,
-        stream: profile.stream || null,
-        degree: profile.degree || null,
-        specialization: profile.specialization || null,
-        institution: profile.institution || null,
-        expected_graduation_year: profile.expectedGraduationYear || null,
-        branch: profile.branch || null,
-        study_year: studyYearNum && !isNaN(studyYearNum) ? studyYearNum : null,
-        hours_per_week: hoursNum && !isNaN(hoursNum) ? hoursNum : 8,
-        preferred_roles: profile.preferredRoles || [],
-        location_preference: profile.locationPreference || null,
-        cgpa: profile.cgpa || null,
-        current_skills: profile.currentSkills || [],
-        interests: profile.interests || [],
-        favorite_subjects: profile.favoriteSubjects || [],
-        preferred_work_direction: profile.preferredWorkDirection || null,
-        project_facts: profile.projectFacts || null,
-        target_role_id: profile.targetRoleId !== undefined ? profile.targetRoleId : null,
+        id: merged.id,
+        display_name: merged.displayName || null,
+        username: merged.username || null,
+        contact_email: merged.contactEmail || null,
+        profile_image_url: merged.profileImageUrl || null,
+        profile_image_storage_key: merged.profileImageStorageKey || null,
+        learner_stage: merged.learnerStage || null,
+        school_class: merged.schoolClass || null,
+        stream: merged.stream || null,
+        degree: merged.degree || null,
+        specialization: merged.specialization || null,
+        institution: merged.institution || null,
+        expected_graduation_year: merged.expectedGraduationYear || null,
+        branch: merged.branch || null,
+        study_year: validStudyYear,
+        learning_status: studyYearText || null,
+        hours_per_week: hoursNum,
+        preferred_roles: merged.preferredRoles || [],
+        location_preference: merged.locationPreference || null,
+        cgpa: merged.cgpa || null,
+        current_skills: merged.currentSkills || [],
+        interests: merged.interests || [],
+        favorite_subjects: merged.favoriteSubjects || [],
+        preferred_work_direction: merged.preferredWorkDirection || null,
+        project_facts: merged.projectFacts || null,
+        target_role_id: targetRoleId !== undefined ? targetRoleId : null,
         target_role_slug: resolvedTargetRoleSlug,
-        portfolio_url: profile.portfolioUrl || null,
-        github_url: profile.githubUrl || null,
-        linkedin_url: profile.linkedinUrl || null,
-        font_size_preference: profile.fontSizePreference || null,
+        portfolio_url: merged.portfolioUrl || null,
+        github_url: merged.githubUrl || null,
+        linkedin_url: merged.linkedinUrl || null,
+        font_size_preference: merged.fontSizePreference || null,
         updated_at: new Date().toISOString(),
       };
 
+      let activePayload: Record<string, unknown> = payload;
       let { error } = await supabase
         .from('profiles')
-        .upsert(payload)
+        .upsert(activePayload)
         .select('*')
         .single();
+
+      // Handle unapplied migration 0005 where profiles.learning_status does not yet exist
+      if (
+        error &&
+        (error.message.includes('learning_status') ||
+          error.code === 'PGRST204' ||
+          error.code === '42703')
+      ) {
+        console.warn('Remote profiles table missing learning_status column. Retrying without learning_status:', error.message);
+        const { learning_status: _omitted, ...withoutLearningStatus } = activePayload;
+        void _omitted;
+        activePayload = withoutLearningStatus;
+        const retrySchemaRes = await supabase
+          .from('profiles')
+          .upsert(activePayload)
+          .select('*')
+          .single();
+        error = retrySchemaRes.error;
+      }
 
       // Gracefully handle foreign key constraint violation on target_role_id:
       // If the remote Supabase career_roles table only has starter roles seeded (e.g. 1, 2, 3)
@@ -191,7 +247,7 @@ export class SupabaseProfileRepository implements IProfileRepository {
       if (error && (error.message.includes('profiles_target_role_id_fkey') || error.message.includes('target_role_id') || error.message.includes('foreign key constraint'))) {
         console.warn('Remote career_roles FK violation on target_role_id. Retrying with target_role_slug anchor:', error.message);
         const fallbackPayload = {
-          ...payload,
+          ...activePayload,
           target_role_id: null,
           target_role_slug: resolvedTargetRoleSlug,
         };
@@ -208,14 +264,21 @@ export class SupabaseProfileRepository implements IProfileRepository {
         return { data: null, error: error.message };
       }
 
-      return { data: profile, error: null };
+      return {
+        data: {
+          ...merged,
+          targetRoleId,
+          targetRoleSlug: resolvedTargetRoleSlug || undefined,
+        },
+        error: null,
+      };
     } catch (err) {
       return { data: null, error: String(err) };
     }
   }
 
   async deleteProfile(userId: string): Promise<RepositoryResult<void>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalProfileRepository().deleteProfile(userId);
     }
 

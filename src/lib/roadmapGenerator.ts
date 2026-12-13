@@ -195,29 +195,40 @@ export function generateRoadmapPlan(options: PlanGenerationOptions): PlanGenerat
   function getExistingSegmentStatus(
     parentId: string,
     segIdx: number
-  ): { status: RoadmapTask['status']; completedAt?: string } {
+  ): { status: RoadmapTask['status']; completedAt?: string; actualWork?: RoadmapTask['actualWork'] } {
     const segs = existingSegmentsByParent.get(parentId);
     if (segs) {
       const seg = segs.find(s => s.segmentIndex === segIdx);
-      if (seg) return { status: seg.status, completedAt: seg.completedAt };
+      if (seg) return { status: seg.status, completedAt: seg.completedAt, actualWork: seg.actualWork };
     }
     // Fallback: if the whole parent task was completed, ALL its new segments inherit that completion.
     // This handles the migration case: whole completed task → re-split into segments.
     const whole = existingWholeTasks.get(parentId);
     if (whole && whole.status === 'completed') {
-      return { status: 'completed', completedAt: whole.completedAt };
+      return { status: 'completed', completedAt: whole.completedAt, actualWork: whole.actualWork };
+    }
+    // If any existing segment or parent had actual work recorded, preserve it
+    if (segs && segs.length > 0) {
+      const segWithWork = segs.find(s => s.actualWork);
+      if (segWithWork) {
+        return { status: 'todo', actualWork: segWithWork.actualWork };
+      }
+    }
+    if (whole && whole.actualWork) {
+      return { status: 'todo', actualWork: whole.actualWork };
     }
     return { status: 'todo' };
   }
 
   function getExistingWholeStatus(
     taskId: string
-  ): { status: RoadmapTask['status']; completedAt?: string } {
+  ): { status: RoadmapTask['status']; completedAt?: string; actualWork?: RoadmapTask['actualWork'] } {
     const whole = existingWholeTasks.get(taskId);
-    if (whole) return { status: whole.status, completedAt: whole.completedAt };
+    if (whole) return { status: whole.status, completedAt: whole.completedAt, actualWork: whole.actualWork };
     // If previously split, reconstruct: complete only if ALL prior segments were complete
     const segs = existingSegmentsByParent.get(taskId);
     if (segs && segs.length > 0) {
+      const segWithWork = segs.find(s => s.actualWork);
       const allDone = segs.every(s => s.status === 'completed');
       if (allDone) {
         const lastDone = segs
@@ -225,8 +236,9 @@ export function generateRoadmapPlan(options: PlanGenerationOptions): PlanGenerat
           .map(s => s.completedAt as string)
           .sort()
           .pop();
-        return { status: 'completed', completedAt: lastDone };
+        return { status: 'completed', completedAt: lastDone, actualWork: segWithWork?.actualWork };
       }
+      return { status: 'todo', actualWork: segWithWork?.actualWork };
     }
     return { status: 'todo' };
   }
@@ -282,6 +294,7 @@ export function generateRoadmapPlan(options: PlanGenerationOptions): PlanGenerat
         resourceUrl: resolveTaskResource({ id: template.id, title: template.title, resourceUrl: template.resource_url }, path?.slug),
         status: existing.status,
         completedAt: existing.completedAt,
+        actualWork: existing.actualWork,
         skillId,
         skillName,
         targetLevel,
@@ -334,6 +347,7 @@ export function generateRoadmapPlan(options: PlanGenerationOptions): PlanGenerat
           resourceUrl: resolveTaskResource({ id: template.id, title: template.title, resourceUrl: template.resource_url }, path?.slug),
           status: existing.status,
           completedAt: existing.completedAt,
+          actualWork: existing.actualWork,
           // Segment metadata
           parentTaskId: template.id,
           segmentIndex,

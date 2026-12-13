@@ -32,10 +32,11 @@ import { defaultObservationRepository } from '../lib/repositories/observationRep
 import { defaultRoadmapRepository } from '../lib/repositories/roadmapRepository';
 import { defaultInterviewRepository } from '../lib/repositories/interviewRepository';
 import { defaultResumeRepository } from '../lib/repositories/resumeRepository';
-import { syncProfileFactsToResume } from '../lib/profileResumeSync';
+import { syncProfileUpdatesToResumeDoc } from '../lib/resumeComposer';
 import {
   syncRoadmapTaskToResumeDoc,
   updateFactInclusionOrEdit,
+  reorderResumeFact,
 } from '../lib/roadmapResumeSync';
 import { healRoadmapTasks } from '../lib/resourceResolver';
 import { CAREER_CATALOGUE, asCareerRole } from '../data/careerCatalogue';
@@ -50,6 +51,8 @@ import {
   type ResumeReviewOutput,
   type InterviewFeedbackInput,
   type InterviewFeedbackOutput,
+  type RoadmapTaskGuidanceInput,
+  type RoadmapTaskGuidanceOutput,
   type AIResult,
   type AIProviderMeta,
 } from '../lib/ai-adapter';
@@ -69,16 +72,17 @@ interface CareerContextType {
   selectedRoleId: number | null;
   selectedRoleSlug: string;
   selectedRole: CareerRole;
-  setSelectedRoleId: (roleId: number) => void;
-  setSelectedRoleSlug: (slug: string) => void;
+  setSelectedRoleId: (roleId: number) => Promise<boolean>;
+  setSelectedRoleSlug: (slug: string) => Promise<boolean>;
   clearSelectedRole: () => void;
   roadmapTasks: RoadmapTask[];
-  toggleTaskCompletion: (taskId: string) => void;
+  toggleTaskCompletion: (taskId: string) => Promise<void>;
   updateTaskActualWork: (taskId: string, actualWork: ActualWorkDetails) => Promise<boolean>;
   rescheduleRoadmap: (newWeeklyHours: number) => { valid: boolean; error?: string };
   resumeDoc: ResumeDocument;
   updateResumeText: (text: string) => void;
   updateResumeFactInclusion: (factId: string, status: 'included' | 'dismissed', customEdit?: string) => void;
+  reorderResumeFact: (factId: string, direction: 'up' | 'down') => void;
   resumeSuggestions: ResumeSuggestion[];
   updateSuggestionStatus: (index: number, status: ResumeSuggestion['status'], updatedRewrite?: string) => void;
   setResumeSuggestions: (suggestions: ResumeSuggestion[]) => void;
@@ -100,6 +104,7 @@ interface CareerContextType {
   isAuthenticated: boolean;
   isSupabaseAvailable: boolean;
   authLoading: boolean;
+  isHydratingUserData: boolean;
   authStatus: AuthStatus;
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   signUp: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
@@ -109,7 +114,7 @@ interface CareerContextType {
   resetPassword: (email: string) => Promise<{ success: boolean; error?: string }>;
   isAuthModalOpen: boolean;
   authModalMode: 'signin' | 'signup' | 'reset';
-  openAuthModal: (mode?: 'signin' | 'signup' | 'reset') => void;
+  openAuthModal: (mode?: 'signin' | 'signup' | 'reset', redirectTo?: string) => void;
   closeAuthModal: () => void;
   persistenceStatus: 'idle' | 'saving' | 'saved' | 'failed';
   lastPersistenceError: string | null;
@@ -127,6 +132,7 @@ interface CareerContextType {
   explainRoleWithAI: (input: RoleExplanationInput) => Promise<AIResult<RoleExplanationOutput>>;
   reviewResumeWithAI: (input: ResumeReviewInput) => Promise<AIResult<ResumeReviewOutput>>;
   evaluateInterviewWithAI: (input: InterviewFeedbackInput) => Promise<AIResult<InterviewFeedbackOutput>>;
+  guidanceRoadmapTaskWithAI: (input: RoadmapTaskGuidanceInput) => Promise<AIResult<RoadmapTaskGuidanceOutput>>;
   exportUserData: () => void;
   eraseUserData: () => Promise<void>;
 }
@@ -136,12 +142,11 @@ import {
   STORAGE_NOTICE,
   EMPTY_PROFILE,
   EMPTY_RESUME,
-  DEFAULT_ROADMAP_TASKS,
   createEmptyObservations,
   rahulObservationsMap,
 } from './careerConstants';
 
-const CareerContext = createContext<CareerContextType | undefined>(undefined);
+export const CareerContext = createContext<CareerContextType | undefined>(undefined);
 
 /**
  * Detects whether the current navigation is an OAuth callback, password recovery,
@@ -213,13 +218,18 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     if (savedState?.profile?.isGuestDemo) {
       return { hasSelected: true, roleId: savedState.selectedRoleId || 1 };
     }
-    // 4. Backward compatibility: if savedState had explicit roadmapTasks with items and hasSelectedRole was not explicitly false
+    // 4. Backward compatibility: require genuine user intent evidence (explicit hasSelectedRole, completed milestones, or recorded actual work)
     if (
-      savedState?.hasSelectedRole !== false &&
+      savedState?.hasSelectedRole === true &&
+      typeof savedState?.selectedRoleId === 'number'
+    ) {
+      const match = CAREER_CATALOGUE.find(p => p.numericId === savedState.selectedRoleId);
+      if (match) return { hasSelected: true, roleId: match.numericId };
+    }
+    if (
       typeof savedState?.selectedRoleId === 'number' &&
       Array.isArray(savedState?.roadmapTasks) &&
-      savedState.roadmapTasks.length > 0 &&
-      savedState?.profile?.displayName
+      savedState.roadmapTasks.some((t: RoadmapTask) => t.status === 'completed' || Boolean(t.actualWork))
     ) {
       const match = CAREER_CATALOGUE.find(p => p.numericId === savedState.selectedRoleId);
       if (match) return { hasSelected: true, roleId: match.numericId };
@@ -267,7 +277,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const [consentGiven, setConsentGiven] = useState<boolean>(
-    savedState?.consentGiven ?? true
+    savedState?.consentGiven ?? false
   );
 
   const [language, setLanguage] = useState<'en' | 'hi'>(
@@ -310,7 +320,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   const setFontSizePreference = useCallback((pref: FontSizePreference) => {
     setFontSizePreferenceState(pref);
     setProfile(prev => ({ ...prev, fontSizePreference: pref }));
-  }, []);
+  }, [setProfile]);
 
   const resetFontSizePreference = useCallback(() => {
     setFontSizePreference('default');
@@ -318,12 +328,12 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const showToast = (message: string) => {
+  const showToast = useCallback((message: string) => {
     setToastMessage(message);
     setTimeout(() => {
       setToastMessage(prev => (prev === message ? null : prev));
     }, 2800);
-  };
+  }, [setToastMessage]);
 
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>(() =>
@@ -335,38 +345,102 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   const [persistenceStatus, setPersistenceStatus] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
   const [lastPersistenceError, setLastPersistenceError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isHydratingUserData, setIsHydratingUserData] = useState<boolean>(false);
   const [lastFailedAction, setLastFailedAction] = useState<(() => Promise<boolean>) | null>(null);
 
   const activeUserIdRef = useRef<string | null>(null);
   const lastHydratedUserIdRef = useRef<string | null>(null);
+  const inFlightHydrationUserIdRef = useRef<string | null>(null);
+  const roleSelectionEpochRef = useRef<number>(0);
+
+  const profileRef = useRef<UserProfile>(profile);
+  const roadmapTasksRef = useRef<RoadmapTask[]>(roadmapTasks);
+  const selectedRoleIdRef = useRef<number | null>(selectedRoleId);
+  const hasSelectedRoleRef = useRef<boolean>(hasSelectedRole);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    roadmapTasksRef.current = roadmapTasks;
+  }, [roadmapTasks]);
+
+  useEffect(() => {
+    selectedRoleIdRef.current = selectedRoleId;
+  }, [selectedRoleId]);
+
+  useEffect(() => {
+    hasSelectedRoleRef.current = hasSelectedRole;
+  }, [hasSelectedRole]);
 
   const authLoading = authStatus === 'initializing';
   const isSupabaseAvailable = isSupabaseConfigured();
 
+  const resumeIntendedNavigation = useCallback(() => {
+    try {
+      const target = sessionStorage.getItem('career_ai_intended_navigation');
+      if (target) {
+        sessionStorage.removeItem('career_ai_intended_navigation');
+        if (typeof window !== 'undefined' && window.location.pathname !== target) {
+          try {
+            window.location.assign(target);
+          } catch {
+            // In jsdom or testing environment, navigation to another document is not implemented
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Load authenticated user data across all repositories with stale request protection
   const loadUserData = useCallback(async (userId: string, metadata?: Record<string, unknown>) => {
-    // Avoid duplicate hydration for the same user
-    if (lastHydratedUserIdRef.current === userId) {
+    // Avoid duplicate or concurrent hydration for the same user
+    if (lastHydratedUserIdRef.current === userId || inFlightHydrationUserIdRef.current === userId) {
       return;
     }
+    inFlightHydrationUserIdRef.current = userId;
     activeUserIdRef.current = userId;
+    setIsHydratingUserData(true);
+    const hydrationEpoch = roleSelectionEpochRef.current;
 
     try {
       const profRes = await defaultProfileRepository.getProfile(userId);
       if (activeUserIdRef.current !== userId) return; // Stale protection
 
+      if (profRes.error) {
+        // Never wipe existing in-memory profile/role/roadmap on transient read failure
+        setPersistenceStatus('failed');
+        setLastPersistenceError(profRes.error);
+        return;
+      }
+
       let activeRoleId: number | null = null;
       let userHasSelected = false;
       const profData = profRes.data;
-      if (profData && (profData.displayName || profData.targetRoleId)) {
-        setProfile({ ...profData, isGuestDemo: false });
-        if (profData.targetRoleId) {
-          const targetRoleId = profData.targetRoleId;
-          const match = CAREER_CATALOGUE.find(p => p.numericId === targetRoleId);
-          if (match) {
-            activeRoleId = match.numericId;
-            userHasSelected = true;
-          }
+      if (profData && (profData.displayName || profData.targetRoleId || profData.targetRoleSlug)) {
+        const matchedById = profData.targetRoleId
+          ? CAREER_CATALOGUE.find(p => p.numericId === profData.targetRoleId)
+          : undefined;
+        const matchedBySlug = profData.targetRoleSlug
+          ? CAREER_CATALOGUE.find(p => p.slug === profData.targetRoleSlug)
+          : undefined;
+        const resolvedPath = matchedById || matchedBySlug;
+
+        const hydratedProfile: UserProfile = {
+          ...profData,
+          targetRoleId: resolvedPath ? resolvedPath.numericId : profData.targetRoleId,
+          targetRoleSlug: resolvedPath ? resolvedPath.slug : profData.targetRoleSlug,
+          isGuestDemo: false,
+        };
+        profileRef.current = hydratedProfile;
+        setProfile(hydratedProfile);
+
+        if (resolvedPath) {
+          activeRoleId = resolvedPath.numericId;
+          userHasSelected = true;
         }
       } else {
         const metaName =
@@ -382,18 +456,27 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
             ? metadata.picture
             : '';
         const metaEmail = typeof metadata?.email === 'string' ? metadata.email : '';
-        setProfile({
+        const freshAuthProfile: UserProfile = {
           ...EMPTY_PROFILE,
           id: userId,
           displayName: metaName,
           contactEmail: metaEmail,
           profileImageUrl: metaAvatar,
           isGuestDemo: false,
-        });
+        };
+        profileRef.current = freshAuthProfile;
+        setProfile(freshAuthProfile);
       }
+
       if (activeUserIdRef.current !== userId) return;
-      setSelectedRoleIdState(activeRoleId);
-      setHasSelectedRole(userHasSelected);
+
+      // Only apply hydrated role & roadmap if no newer explicit path activation occurred during hydration
+      if (roleSelectionEpochRef.current === hydrationEpoch) {
+        selectedRoleIdRef.current = activeRoleId;
+        hasSelectedRoleRef.current = userHasSelected;
+        setSelectedRoleIdState(activeRoleId);
+        setHasSelectedRole(userHasSelected);
+      }
 
       const answersRes = await defaultAssessmentRepository.getUserAnswers(userId);
       if (activeUserIdRef.current !== userId) return;
@@ -403,23 +486,29 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       if (activeUserIdRef.current !== userId) return;
       setSkillObservations(obsRes.data || createEmptyObservations());
 
-      if (activeRoleId) {
-        const roadmapRes = await defaultRoadmapRepository.getRoadmapTasks(userId, activeRoleId);
-        if (activeUserIdRef.current !== userId) return;
-        if (roadmapRes.data && roadmapRes.data.length > 0) {
-          setRoadmapTasks(roadmapRes.data);
-        } else {
-          const initial = generateRoadmapPlan({
-            roleId: activeRoleId,
-            weeklyStudyHours: profRes.data?.hoursPerWeek || 8,
-            templates: SEED_ROADMAP_TEMPLATES,
-          });
-          if (initial.valid && activeUserIdRef.current === userId) {
-            setRoadmapTasks(initial.tasks);
+      if (roleSelectionEpochRef.current === hydrationEpoch) {
+        if (activeRoleId) {
+          const roadmapRes = await defaultRoadmapRepository.getRoadmapTasks(userId, activeRoleId);
+          if (activeUserIdRef.current !== userId || roleSelectionEpochRef.current !== hydrationEpoch) return;
+          if (roadmapRes.data && roadmapRes.data.length > 0) {
+            roadmapTasksRef.current = roadmapRes.data;
+            setRoadmapTasks(roadmapRes.data);
+          } else if (!roadmapRes.error) {
+            const initial = generateRoadmapPlan({
+              roleId: activeRoleId,
+              weeklyStudyHours: profRes.data?.hoursPerWeek || 8,
+              templates: SEED_ROADMAP_TEMPLATES,
+              observations: obsRes.data || undefined,
+            });
+            if (initial.valid && activeUserIdRef.current === userId && roleSelectionEpochRef.current === hydrationEpoch) {
+              roadmapTasksRef.current = initial.tasks;
+              setRoadmapTasks(initial.tasks);
+            }
           }
+        } else {
+          roadmapTasksRef.current = [];
+          setRoadmapTasks([]);
         }
-      } else {
-        setRoadmapTasks([]);
       }
 
       const interviewRes = await defaultInterviewRepository.getInterviewSessions(userId);
@@ -437,8 +526,22 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       lastHydratedUserIdRef.current = userId;
     } catch (err) {
       console.warn('Failed loading user data:', err);
+    } finally {
+      if (inFlightHydrationUserIdRef.current === userId) {
+        inFlightHydrationUserIdRef.current = null;
+      }
+      setIsHydratingUserData(false);
     }
-  }, []);
+  }, [
+    setProfile,
+    setSelectedRoleIdState,
+    setHasSelectedRole,
+    setDiagnosticAnswers,
+    setSkillObservations,
+    setRoadmapTasks,
+    setInterviewHistory,
+    setResumeDoc,
+  ]);
 
   // Sync state to localStorage ONLY for unauthenticated guests
   useEffect(() => {
@@ -539,37 +642,66 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user) {
+        const alreadyActiveAndHydrated =
+          activeUserIdRef.current === session.user.id &&
+          lastHydratedUserIdRef.current === session.user.id;
         setUser({ id: session.user.id, email: session.user.email });
         setAuthStatus('authenticated');
         activeUserIdRef.current = session.user.id;
         setIsAuthModalOpen(false);
-        // Non-blocking dispatch to avoid provider lock contention
-        setTimeout(() => {
-          loadUserData(session.user.id, session.user.user_metadata as Record<string, unknown> | undefined);
-        }, 0);
+        resumeIntendedNavigation();
+        // Skip redundant re-hydration on token refresh / tab visibility return
+        if (!alreadyActiveAndHydrated) {
+          setTimeout(() => {
+            loadUserData(session.user.id, session.user.user_metadata as Record<string, unknown> | undefined);
+          }, 0);
+        }
       } else {
         setUser(null);
         setAuthStatus('unauthenticated');
         activeUserIdRef.current = null;
         lastHydratedUserIdRef.current = null;
+        inFlightHydrationUserIdRef.current = null;
+        if (event === 'SIGNED_OUT') {
+          roleSelectionEpochRef.current += 1;
+          profileRef.current = EMPTY_PROFILE;
+          selectedRoleIdRef.current = null;
+          hasSelectedRoleRef.current = false;
+          roadmapTasksRef.current = [];
+          setProfile(EMPTY_PROFILE);
+          setSkillObservations(createEmptyObservations());
+          setDiagnosticAnswers({});
+          setSelectedRoleIdState(null);
+          setHasSelectedRole(false);
+          setRoadmapTasks([]);
+          setResumeDoc(EMPTY_RESUME);
+          setResumeSuggestions([]);
+          setInterviewHistory([]);
+        }
       }
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [isSupabaseAvailable, loadUserData]);
+  }, [isSupabaseAvailable, loadUserData, resumeIntendedNavigation]);
 
   const updateProfile = (partial: Partial<UserProfile>) => {
-    setProfile(prev => ({ ...prev, ...partial }));
+    setProfile(prev => {
+      const next = { ...prev, ...partial };
+      profileRef.current = next;
+      return next;
+    });
   };
 
   const saveProfile = async (partial: Partial<UserProfile>): Promise<boolean> => {
     // Synthetic Rahul demo profile is strictly guest-only and must never be saved to user databases
-    if (profile.isGuestDemo) {
-      setProfile(prev => ({ ...prev, ...partial }));
+    if (profileRef.current.isGuestDemo) {
+      const next = { ...profileRef.current, ...partial };
+      profileRef.current = next;
+      setProfile(next);
       return true;
     }
 
@@ -581,8 +713,21 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     setPersistenceStatus('saving');
     setLastPersistenceError(null);
 
+    const hasRoleId = Object.prototype.hasOwnProperty.call(partial, 'targetRoleId');
+    const hasRoleSlug = Object.prototype.hasOwnProperty.call(partial, 'targetRoleSlug');
+    const syncedSlug =
+      hasRoleId && !hasRoleSlug && partial.targetRoleId
+        ? CAREER_CATALOGUE.find(p => p.numericId === partial.targetRoleId)?.slug
+        : partial.targetRoleSlug;
+
     // Optimistically preserve draft locally so user never loses edits on network failure
-    const updatedDraft = { ...profile, ...partial, isGuestDemo: false };
+    const updatedDraft: UserProfile = {
+      ...profileRef.current,
+      ...partial,
+      ...(hasRoleId && !hasRoleSlug ? { targetRoleSlug: syncedSlug } : {}),
+      isGuestDemo: false,
+    };
+    profileRef.current = updatedDraft;
     setProfile(updatedDraft);
 
     if (!user) {
@@ -606,12 +751,14 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       const readBack = await defaultProfileRepository.getProfile(user.id);
       const confirmedProfile = readBack.data || toSave;
       if (readBack.data) {
-        setProfile({ ...readBack.data, isGuestDemo: false });
+        const nextConfirmed = { ...readBack.data, isGuestDemo: false };
+        profileRef.current = nextConfirmed;
+        setProfile(nextConfirmed);
       }
 
       // Sync grounded profile facts into resumeDoc and persist
       setResumeDoc(prevResume => {
-        const synced = syncProfileFactsToResume(confirmedProfile, prevResume);
+        const synced = syncProfileUpdatesToResumeDoc(confirmedProfile, prevResume);
         if (user && !profile.isGuestDemo) {
           defaultResumeRepository.saveResumeDocument(user.id, synced).catch(() => {});
         }
@@ -778,56 +925,149 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
-  const setSelectedRoleId = async (roleId: number) => {
+  const setSelectedRoleId = async (roleId: number): Promise<boolean> => {
     const path = CAREER_CATALOGUE.find(p => p.numericId === roleId);
-    if (!path) return;
+    if (!path) return false;
 
+    const requestEpoch = ++roleSelectionEpochRef.current;
+    const prevRoleId = selectedRoleIdRef.current;
+    const prevHasSelected = hasSelectedRoleRef.current;
+    const prevTasks = roadmapTasksRef.current;
+    const currentUser = user;
+    const currentProfile = profileRef.current;
+    const effectiveUserId = (currentUser && !currentProfile.isGuestDemo) ? currentUser.id : 'guest';
+
+    // Update active role state immediately and deterministically
+    selectedRoleIdRef.current = roleId;
+    hasSelectedRoleRef.current = true;
     setSelectedRoleIdState(roleId);
     setHasSelectedRole(true);
 
-    const updatedProfileUpdates = {
+    const updatedProfileUpdates: Partial<UserProfile> = {
       targetRoleId: path.numericId,
       targetRoleSlug: path.slug,
     };
+    const nextProfileState: UserProfile = {
+      ...currentProfile,
+      ...updatedProfileUpdates,
+    };
+    profileRef.current = nextProfileState;
     setProfile(prev => ({
       ...prev,
       ...updatedProfileUpdates,
     }));
 
-    // Check if there are already saved tasks for this role
-    const effectiveUserId = (user && !profile.isGuestDemo) ? user.id : 'guest';
-    const existingRes = await defaultRoadmapRepository.getRoadmapTasks(effectiveUserId, roleId);
-    if (existingRes.data && existingRes.data.length > 0) {
-      setRoadmapTasks(existingRes.data);
-      if (user && !profile.isGuestDemo) {
-        saveProfile(updatedProfileUpdates);
-      }
-      return;
+    // Persist outgoing role's roadmap tasks before switching to a different role
+    if (prevHasSelected && prevRoleId && prevRoleId !== roleId && prevTasks.length > 0 && !currentProfile.isGuestDemo) {
+      await defaultRoadmapRepository.saveRoadmapTasks(effectiveUserId, prevRoleId, prevTasks).catch(() => {});
     }
 
-    const result = generateRoadmapPlan({
-      roleId,
-      weeklyStudyHours: profile.hoursPerWeek || 8,
-      templates: SEED_ROADMAP_TEMPLATES,
-    });
-    if (result.valid) {
-      setRoadmapTasks(result.tasks);
-      if (user && !profile.isGuestDemo) {
-        defaultRoadmapRepository.saveRoadmapTasks(user.id, roleId, result.tasks).catch(() => {});
-        saveProfile(updatedProfileUpdates);
+    // Check if there are already saved tasks for the newly selected role
+    const existingRes = await defaultRoadmapRepository.getRoadmapTasks(effectiveUserId, roleId);
+    if (roleSelectionEpochRef.current !== requestEpoch) {
+      return false;
+    }
+
+    let nextTasks: RoadmapTask[] = [];
+    if (!existingRes.error && existingRes.data && existingRes.data.length > 0) {
+      nextTasks = existingRes.data;
+    } else {
+      const result = generateRoadmapPlan({
+        roleId,
+        weeklyStudyHours: profileRef.current.hoursPerWeek || 8,
+        templates: SEED_ROADMAP_TEMPLATES,
+        observations: skillObservations,
+      });
+      if (result.valid) {
+        nextTasks = result.tasks;
       }
+    }
+
+    roadmapTasksRef.current = nextTasks;
+    setRoadmapTasks(nextTasks);
+
+    if (!currentUser || currentProfile.isGuestDemo) {
+      if (!currentProfile.isGuestDemo && nextTasks.length > 0) {
+        await defaultRoadmapRepository.saveRoadmapTasks('guest', roleId, nextTasks).catch(() => {});
+      }
+      setPersistenceStatus('saved');
+      setLastPersistenceError(null);
+      setLastFailedAction(null);
+      return true;
+    }
+
+    setPersistenceStatus('saving');
+    setLastPersistenceError(null);
+
+    try {
+      const profileToSave: UserProfile = {
+        ...profileRef.current,
+        id: currentUser.id,
+        targetRoleId: path.numericId,
+        targetRoleSlug: path.slug,
+        isGuestDemo: false,
+      };
+
+      const profRes = await defaultProfileRepository.upsertProfile(profileToSave);
+      if (profRes.error) {
+        setPersistenceStatus('failed');
+        setLastPersistenceError(profRes.error);
+        setLastFailedAction(() => () => setSelectedRoleId(roleId));
+        return false;
+      }
+
+      if (nextTasks.length > 0) {
+        const tasksRes = await defaultRoadmapRepository.saveRoadmapTasks(currentUser.id, roleId, nextTasks);
+        if (tasksRes.error) {
+          setPersistenceStatus('failed');
+          setLastPersistenceError(tasksRes.error);
+          setLastFailedAction(() => () => setSelectedRoleId(roleId));
+          return false;
+        }
+      }
+
+      // Read back profile to confirm persisted state without clearing active role if read-back omits fields
+      const readBack = await defaultProfileRepository.getProfile(currentUser.id);
+      if (roleSelectionEpochRef.current === requestEpoch && readBack.data) {
+        const confirmedProfile: UserProfile = {
+          ...readBack.data,
+          targetRoleId: readBack.data.targetRoleId ?? path.numericId,
+          targetRoleSlug: readBack.data.targetRoleSlug ?? path.slug,
+          isGuestDemo: false,
+        };
+        profileRef.current = confirmedProfile;
+        setProfile(confirmedProfile);
+      }
+
+      setPersistenceStatus('saved');
+      setLastPersistenceError(null);
+      setLastFailedAction(null);
+      return true;
+    } catch (err) {
+      setPersistenceStatus('failed');
+      setLastPersistenceError(String(err));
+      setLastFailedAction(() => () => setSelectedRoleId(roleId));
+      return false;
     }
   };
 
   const clearSelectedRole = () => {
+    roleSelectionEpochRef.current += 1;
+    hasSelectedRoleRef.current = false;
+    selectedRoleIdRef.current = null;
+    roadmapTasksRef.current = [];
     setHasSelectedRole(false);
     setSelectedRoleIdState(null);
     setRoadmapTasks([]);
-    setProfile(prev => ({
-      ...prev,
-      targetRoleId: undefined,
-      targetRoleSlug: undefined,
-    }));
+    setProfile(prev => {
+      const next = {
+        ...prev,
+        targetRoleId: undefined,
+        targetRoleSlug: undefined,
+      };
+      profileRef.current = next;
+      return next;
+    });
   };
 
   const rescheduleRoadmap = (newWeeklyHours: number): { valid: boolean; error?: string } => {
@@ -845,20 +1085,60 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       return { valid: false, error: result.error };
     }
 
+    roadmapTasksRef.current = result.tasks;
     setRoadmapTasks(result.tasks);
-    setProfile(prev => ({ ...prev, hoursPerWeek: newWeeklyHours }));
+    setProfile(prev => {
+      const next = { ...prev, hoursPerWeek: newWeeklyHours };
+      profileRef.current = next;
+      return next;
+    });
     if (user && !profile.isGuestDemo) {
       defaultRoadmapRepository.saveRoadmapTasks(user.id, selectedRoleId, result.tasks).catch(() => {});
       saveProfile({ hoursPerWeek: newWeeklyHours });
+    } else if (!profile.isGuestDemo) {
+      defaultRoadmapRepository.saveRoadmapTasks('guest', selectedRoleId, result.tasks).catch(() => {});
     }
     showToast(`Roadmap rescheduled to ${newWeeklyHours} hrs/week (${result.estimatedWeeks} weeks).`);
     return { valid: true };
   };
 
-  const setSelectedRoleSlug = (slug: string) => {
+  const setSelectedRoleSlug = async (slug: string): Promise<boolean> => {
     const matched = CAREER_CATALOGUE.find(p => p.slug.toLowerCase() === slug.toLowerCase()) || ROLES_BY_SLUG.get(slug);
     if (matched) {
-      setSelectedRoleId('numericId' in matched ? matched.numericId : matched.id);
+      return setSelectedRoleId('numericId' in matched ? matched.numericId : matched.id);
+    }
+    return false;
+  };
+
+  const persistTasksForAuthUser = async (userId: string, roleIdToPersist: number, tasksToPersist: RoadmapTask[]): Promise<boolean> => {
+    try {
+      setIsSaving(true);
+      setPersistenceStatus('saving');
+      setLastPersistenceError(null);
+      const saveRes = await defaultRoadmapRepository.saveRoadmapTasks(userId, roleIdToPersist, tasksToPersist);
+      if (saveRes.error) {
+        setPersistenceStatus('failed');
+        setLastPersistenceError(saveRes.error);
+        setLastFailedAction(() => () => persistTasksForAuthUser(userId, roleIdToPersist, tasksToPersist));
+        setIsSaving(false);
+        return false;
+      }
+      const readBack = await defaultRoadmapRepository.getRoadmapTasks(userId, roleIdToPersist);
+      if (readBack.data && readBack.data.length > 0) {
+        roadmapTasksRef.current = readBack.data;
+        setRoadmapTasks(readBack.data);
+      }
+      setPersistenceStatus('saved');
+      setLastPersistenceError(null);
+      setLastFailedAction(null);
+      setIsSaving(false);
+      return true;
+    } catch (err) {
+      setIsSaving(false);
+      setPersistenceStatus('failed');
+      setLastPersistenceError(String(err));
+      setLastFailedAction(() => () => persistTasksForAuthUser(userId, roleIdToPersist, tasksToPersist));
+      return false;
     }
   };
 
@@ -866,7 +1146,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     let toggledTask: RoadmapTask | undefined;
     let nextStatus: RoadmapTask['status'] = 'todo';
 
-    const updated = roadmapTasks.map(task => {
+    const updated = roadmapTasksRef.current.map(task => {
       if (task.id === taskId) {
         nextStatus = task.status === 'completed' ? 'todo' : 'completed';
         toggledTask = {
@@ -879,11 +1159,13 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       return task;
     });
 
+    roadmapTasksRef.current = updated;
     setRoadmapTasks(updated);
+
+    const roleIdToPersist = selectedRoleIdRef.current ?? (profileRef.current.targetRoleId || 1);
 
     // Sync source-linked resume draft content using actual completed learner work (never planned deliverables)
     if (toggledTask) {
-      const roleIdToPersist = selectedRoleId ?? (profile.targetRoleId || 1);
       const roleName = selectedRole?.name || 'Career Milestone';
       const activeUserId = user ? user.id : 'guest-learner';
 
@@ -898,35 +1180,27 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       });
 
       setResumeDoc(nextResumeDoc);
-      if (user && !profile.isGuestDemo) {
+      if (user && !profileRef.current.isGuestDemo) {
         defaultResumeRepository.saveResumeDocument(user.id, nextResumeDoc).catch(() => {});
       }
     }
 
-    if (profile.isGuestDemo || !user) {
+    if (profileRef.current.isGuestDemo || !user) {
+      if (!profileRef.current.isGuestDemo && selectedRoleIdRef.current) {
+        await defaultRoadmapRepository.saveRoadmapTasks('guest', selectedRoleIdRef.current, updated).catch(() => {});
+      }
       return;
     }
 
-    const roleIdToPersist = selectedRoleId ?? (profile.targetRoleId || 1);
-    try {
-      setIsSaving(true);
-      setPersistenceStatus('saving');
-      await defaultRoadmapRepository.saveRoadmapTasks(user.id, roleIdToPersist, updated);
-      const readBack = await defaultRoadmapRepository.getRoadmapTasks(user.id, roleIdToPersist);
-      if (readBack.data) {
-        setRoadmapTasks(readBack.data);
-      }
-      setPersistenceStatus('saved');
-      setIsSaving(false);
+    const saved = await persistTasksForAuthUser(user.id, roleIdToPersist, updated);
+    if (saved) {
       logProductEvent('roadmap_task_toggled', { taskId });
-    } catch {
-      setIsSaving(false);
     }
   };
 
   const updateTaskActualWork = async (taskId: string, actualWork: ActualWorkDetails): Promise<boolean> => {
     let targetTask: RoadmapTask | undefined;
-    const updated = roadmapTasks.map(task => {
+    const updated = roadmapTasksRef.current.map(task => {
       if (task.id === taskId) {
         targetTask = { ...task, actualWork };
         return targetTask;
@@ -934,10 +1208,12 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       return task;
     });
 
+    roadmapTasksRef.current = updated;
     setRoadmapTasks(updated);
 
+    const roleIdToPersist = selectedRoleIdRef.current ?? (profileRef.current.targetRoleId || 1);
+
     if (targetTask && targetTask.status === 'completed') {
-      const roleIdToPersist = selectedRoleId ?? (profile.targetRoleId || 1);
       const roleName = selectedRole?.name || 'Career Milestone';
       const activeUserId = user ? user.id : 'guest-learner';
 
@@ -953,28 +1229,23 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       });
 
       setResumeDoc(nextResumeDoc);
-      if (user && !profile.isGuestDemo) {
+      if (user && !profileRef.current.isGuestDemo) {
         defaultResumeRepository.saveResumeDocument(user.id, nextResumeDoc).catch(() => {});
       }
     }
 
-    if (profile.isGuestDemo || !user) {
+    if (profileRef.current.isGuestDemo || !user) {
+      if (!profileRef.current.isGuestDemo && selectedRoleIdRef.current) {
+        await defaultRoadmapRepository.saveRoadmapTasks('guest', selectedRoleIdRef.current, updated).catch(() => {});
+      }
       return true;
     }
 
-    const roleIdToPersist = selectedRoleId ?? (profile.targetRoleId || 1);
-    try {
-      setIsSaving(true);
-      setPersistenceStatus('saving');
-      await defaultRoadmapRepository.saveRoadmapTasks(user.id, roleIdToPersist, updated);
-      setPersistenceStatus('saved');
-      setIsSaving(false);
+    const saved = await persistTasksForAuthUser(user.id, roleIdToPersist, updated);
+    if (saved) {
       logProductEvent('roadmap_work_updated', { taskId });
-      return true;
-    } catch {
-      setIsSaving(false);
-      return false;
     }
+    return saved;
   };
 
   const updateResumeFactInclusion = (factId: string, status: 'included' | 'dismissed', customEdit?: string) => {
@@ -985,6 +1256,16 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const handleReorderResumeFact = (factId: string, direction: 'up' | 'down') => {
+    setResumeDoc(prev => {
+      const nextDoc = reorderResumeFact(prev, factId, direction);
+      if (user && !profile.isGuestDemo) {
+        defaultResumeRepository.saveResumeDocument(user.id, nextDoc).catch(() => {});
+      }
+      return nextDoc;
+    });
+  };
+
   const retryLastSave = async (): Promise<void> => {
     if (lastFailedAction) {
       await lastFailedAction();
@@ -993,6 +1274,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
 
   const refetchUserData = async (): Promise<void> => {
     if (user) {
+      lastHydratedUserIdRef.current = null;
       await loadUserData(user.id);
     }
   };
@@ -1065,7 +1347,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     await defaultInterviewRepository.deleteInterviewSession(activeUserId, sessionId);
   };
 
-  const loadRahulDemo = () => {
+  const loadRahulDemo = useCallback(() => {
     setProfile(DEMO_RAHUL_PROFILE);
     setSkillObservations(rahulObservationsMap);
     setDiagnosticAnswers({
@@ -1119,15 +1401,29 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     ]);
     setAiMode('deterministic-fallback');
     setLanguage('en');
-    setConsentGiven(true);
+    setConsentGiven(false);
     showToast('Loaded synthetic demo profile (Rahul Sharma).');
-  };
+  }, [
+    setProfile,
+    setSkillObservations,
+    setDiagnosticAnswers,
+    setSelectedRoleIdState,
+    setHasSelectedRole,
+    setRoadmapTasks,
+    setResumeDoc,
+    setResumeSuggestions,
+    setInterviewHistory,
+    setAiMode,
+    setLanguage,
+    setConsentGiven,
+    showToast,
+  ]);
 
-  const resetToDemo = () => {
+  const resetToDemo = useCallback(() => {
     loadRahulDemo();
-  };
+  }, [loadRahulDemo]);
 
-  const resetFresh = () => {
+  const resetFresh = useCallback(() => {
     setProfile(EMPTY_PROFILE);
     setSkillObservations(createEmptyObservations());
     setDiagnosticAnswers({});
@@ -1143,7 +1439,18 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
       // storage unavailable
     }
     showToast('Cleared local data. Starting fresh profile.');
-  };
+  }, [
+    setProfile,
+    setSkillObservations,
+    setDiagnosticAnswers,
+    setSelectedRoleIdState,
+    setHasSelectedRole,
+    setRoadmapTasks,
+    setResumeDoc,
+    setResumeSuggestions,
+    setInterviewHistory,
+    showToast,
+  ]);
 
   const signIn = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     setPersistenceStatus('saving');
@@ -1163,6 +1470,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
+        resumeIntendedNavigation();
         return { success: true };
       }
 
@@ -1192,6 +1500,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
+        resumeIntendedNavigation();
         return { success: true };
       }
       setPersistenceStatus('failed');
@@ -1220,6 +1529,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         }
         setIsAuthModalOpen(false);
         setPersistenceStatus('saved');
+        resumeIntendedNavigation();
         return { success: true };
       }
 
@@ -1248,6 +1558,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
           // ignore
         }
         setIsAuthModalOpen(false);
+        resumeIntendedNavigation();
       }
       setPersistenceStatus('saved');
       return { success: true };
@@ -1315,8 +1626,10 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const signOut = async (): Promise<void> => {
+    roleSelectionEpochRef.current += 1;
     activeUserIdRef.current = null;
     lastHydratedUserIdRef.current = null;
+    inFlightHydrationUserIdRef.current = null;
     try {
       // Remember dismissal so sign-out restores Sign In without an immediate repetitive popup loop
       sessionStorage.setItem('career_ai_auth_prompt_dismissed', 'true');
@@ -1330,12 +1643,18 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         console.warn('Supabase signOut error:', err);
       }
     }
+    profileRef.current = EMPTY_PROFILE;
+    selectedRoleIdRef.current = null;
+    hasSelectedRoleRef.current = false;
+    roadmapTasksRef.current = [];
     setUser(null);
     setAuthStatus('unauthenticated');
     setProfile(EMPTY_PROFILE);
     setSkillObservations(createEmptyObservations());
     setDiagnosticAnswers({});
-    setRoadmapTasks(DEFAULT_ROADMAP_TASKS);
+    setSelectedRoleIdState(null);
+    setHasSelectedRole(false);
+    setRoadmapTasks([]);
     setResumeDoc(EMPTY_RESUME);
     setResumeSuggestions([]);
     setInterviewHistory([]);
@@ -1407,7 +1726,14 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const openAuthModal = (mode: 'signin' | 'signup' | 'reset' = 'signin') => {
+  const openAuthModal = (mode: 'signin' | 'signup' | 'reset' = 'signin', redirectTo?: string) => {
+    if (redirectTo) {
+      try {
+        sessionStorage.setItem('career_ai_intended_navigation', redirectTo);
+      } catch {
+        // ignore
+      }
+    }
     setAuthModalMode(mode);
     setIsAuthModalOpen(true);
   };
@@ -1430,26 +1756,34 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
 
   const explainRoleWithAI = useCallback(
     async (input: RoleExplanationInput): Promise<AIResult<RoleExplanationOutput>> => {
-      const provider = aiMode === 'deterministic-fallback' ? new DeterministicFallbackAdapter() : getAIProvider();
+      const provider = !input.consent ? new DeterministicFallbackAdapter() : getAIProvider();
       return provider.explainRoleAlignment(input);
     },
-    [aiMode]
+    []
   );
 
   const reviewResumeWithAI = useCallback(
     async (input: ResumeReviewInput): Promise<AIResult<ResumeReviewOutput>> => {
-      const provider = aiMode === 'deterministic-fallback' ? new DeterministicFallbackAdapter() : getAIProvider();
+      const provider = !input.consent ? new DeterministicFallbackAdapter() : getAIProvider();
       return provider.suggestResumeReview(input);
     },
-    [aiMode]
+    []
   );
 
   const evaluateInterviewWithAI = useCallback(
     async (input: InterviewFeedbackInput): Promise<AIResult<InterviewFeedbackOutput>> => {
-      const provider = aiMode === 'deterministic-fallback' ? new DeterministicFallbackAdapter() : getAIProvider();
+      const provider = !input.consent ? new DeterministicFallbackAdapter() : getAIProvider();
       return provider.evaluateInterviewAnswer(input);
     },
-    [aiMode]
+    []
+  );
+
+  const guidanceRoadmapTaskWithAI = useCallback(
+    async (input: RoadmapTaskGuidanceInput): Promise<AIResult<RoadmapTaskGuidanceOutput>> => {
+      const provider = !input.consent ? new DeterministicFallbackAdapter() : getAIProvider();
+      return provider.suggestRoadmapTaskGuidance(input);
+    },
+    []
   );
 
   const activeCareerPath = hasSelectedRole && selectedRoleId
@@ -1488,6 +1822,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         resumeDoc,
         updateResumeText,
         updateResumeFactInclusion,
+        reorderResumeFact: handleReorderResumeFact,
         resumeSuggestions,
         updateSuggestionStatus,
         setResumeSuggestions,
@@ -1509,9 +1844,10 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         resetToDemo,
         resetFresh,
         user,
-        isAuthenticated: authStatus === 'authenticated' && Boolean(user && !user.id.startsWith('guest-') && !user.id.startsWith('google-guest-') && !profile.isGuestDemo),
+        isAuthenticated: authStatus === 'authenticated' && Boolean(user && !user.id.startsWith('guest-') && !user.id.startsWith('google-guest-') && (isSupabaseConfigured() ? true : !profile.isGuestDemo)),
         isSupabaseAvailable,
         authLoading,
+        isHydratingUserData,
         authStatus,
         signIn,
         signUp,
@@ -1536,6 +1872,7 @@ export const CareerProvider = ({ children }: { children: ReactNode }) => {
         explainRoleWithAI,
         reviewResumeWithAI,
         evaluateInterviewWithAI,
+        guidanceRoadmapTaskWithAI,
         exportUserData,
         eraseUserData,
       }}

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useCareer } from '../context/CareerContext';
 import { ProfileEdit } from './ProfileEdit';
 import { SEED_ROLES } from '../data/seedData';
+import { getCareerPathById } from '../data/careerCatalogue';
 import {
   DisplayHeading,
   Eyebrow,
@@ -141,15 +142,17 @@ export const Onboarding: React.FC = () => {
     } else if (step === 3) {
       if (validateStep3()) {
         const primaryRoleId = profileState.preferredRoleIds![0] || 1;
+        const primarySlug = getCareerPathById(primaryRoleId)?.slug;
         const profilePayload: Partial<UserProfile> = {
           ...profileState,
           displayName: (profileState.displayName || '').trim() || 'Learner',
           targetRoleId: primaryRoleId,
+          targetRoleSlug: primarySlug,
           isGuestDemo: false,
         };
         updateProfile(profilePayload);
         await saveProfile(profilePayload);
-        setSelectedRoleId(primaryRoleId);
+        await setSelectedRoleId(primaryRoleId);
         showToast('Profile created! Opening diagnostic assessment.');
         navigate('/assessment');
       }

@@ -76,7 +76,8 @@ describe('Prompt 14 — Performance, responsive UX and accessibility pass', () =
       renderWithContext(
         <AppShell>
           <div>Body</div>
-        </AppShell>
+        </AppShell>,
+        '/dashboard'
       );
 
       const menuToggle = screen.getByRole('button', { name: /open navigation menu/i });

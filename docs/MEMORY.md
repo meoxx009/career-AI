@@ -229,12 +229,178 @@ Do not call a check passed until it actually runs in the project folder.
   3. **Dual-Layer Client Resilience**: In `profileRepository.ts`, `upsertProfile` automatically catches any foreign key violation on `target_role_id` and seamlessly retries with `target_role_id: null` while preserving `target_role_slug`. On read-back (`getProfile`), it resolves `targetRoleId` from `target_role_slug` if `target_role_id` is null, guaranteeing 100% round-trip fidelity and zero user-facing errors regardless of remote DB migration state.
   4. **Roadmap & Resume Repository Fallbacks**: Added foreign key violation fallbacks in `resumeRepository.ts` (retries with `role_id: null`) and `roadmapRepository.ts` (falls back to local storage).
 
+- **Prompt 1 — Local and Production Environment Structure ✅**:
+  1. **Strict Secret Separation**: Zero AI keys in client bundles (`VITE_GEMINI_API_KEY` prohibited). Client bundle uses only `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`.
+  2. **Edge Function Server Contract**: Authored `supabase/functions/.env.example` with documented contracts, units, and application defaults (`GEMINI_API_KEY`, `GEMINI_MODEL=gemini-2.0-flash`, `GEMINI_ENABLED=false`, `AI_ALLOWED_ORIGINS`, `AI_TIMEOUT_MS=8000`, `AI_MAX_OUTPUT_TOKENS=1024`, user/project request rate limits).
+  3. **Server Configuration Module (`supabase/functions/ai-assistant/config.ts`)**: Loads server config dynamically from Deno environment, supports configurable Flash models (defaults to official stable `gemini-2.0-flash`), handles CORS origins dynamically, and disables Gemini cleanly if unconfigured without throwing errors.
+  4. **Supabase Local Tooling**: Created minimal valid `supabase/config.toml` matching local Vite port 5173, inbucket/auth/edge_runtime ports, and production redirect URLs. Verified that `supabase/functions/.env` is strictly git-ignored.
+  5. **Documentation**: Authored comprehensive guide `docs/ENVIRONMENT-SETUP.md` detailing the environment ownership matrix, Gemini key setup, model verification, local vs hosted secrets, and dashboard actions.
+
+- **Prompt 2 — Database, Stable IDs and Complete Persistence Gate ✅**:
+  1. **Additive Forward Migration `0005_complete_persistence_and_stable_tasks.sql`**: Authored non-destructive forward migration adding `learning_status text` to `public.profiles` (preserving textual learning states like "Self-learning" or "Final Year" without lossy integer parsing) and adding unique constraint `roadmap_tasks_roadmap_template_key (roadmap_id, template_id)` on `public.roadmap_tasks` for native upserts.
+  2. **Non-Destructive Idempotent Roadmap Task Upsert**: Replaced destructive `delete()` followed by `insert()` in `SupabaseRoadmapRepository` with a non-destructive, idempotent upserting pattern. Preserves database UUIDs matching `template_id`, retains existing task attributes, and prunes obsolete tasks only after the upsert succeeds without risking task loss on transient failures.
+  3. **Partial Profile Updates & Textual Status Fidelity**: Enhanced `profileRepository.ts` (`SupabaseProfileRepository` and `LocalProfileRepository`) to fetch existing state and merge partial updates, preventing accidental erasure of unrelated profile fields. Saves textual status to `learning_status` and reads it back faithfully.
+  4. **UUID Safety & Guest Isolation**: Added `isUuid` validation in `profileRepository.ts`, `roadmapRepository.ts`, `assessmentRepository.ts`, `observationRepository.ts`, and `resumeRepository.ts` preventing guest IDs (`guest_...`) or non-UUID test IDs from triggering PostgreSQL UUID syntax errors against remote tables.
+  5. **Type & Validator Extensions**: Added `learningStatus` to `UserProfile` in `src/types/index.ts` and `UserProfileSchema` in `src/data/validator.ts`. Extended `ResumeSourceFactSchema` with full provenance, linkage, and status attributes.
+  6. **Comprehensive Test Suite & Verification**: Added 3 new test cases in `src/test/persistence-roundtrip-identity.test.tsx` verifying partial profile updates, textual learning status round-trip, and stable roadmap task IDs across repeated saves. All 36 test suites (432 tests) passing with 100% green. Zero lint warnings, zero typecheck errors, production Vite build verified.
+
+- **Prompt 3 — Session-Aware Login Priority & Complete Profile UX Gate ✅**:
+  1. **Strict Session State Lifecycle**: Maintained complete lifecycle across `initializing`, `authenticated`, `unauthenticated`, and `error` states. Real provider session is settled via `supabase.auth.getSession()` before any automatic login modal decisions are made.
+  2. **Session Resolution Decoupled from Profile Hydration**: Decoupled immediate session resolution (`setAuthStatus('authenticated')`) from background profile/roadmap loading (`loadUserData`). A valid authenticated session is recognized immediately (`isAuthenticated: true`), ensuring slow network requests or repository delays never cause authenticated users to appear signed out.
+  3. **Duplicate Hydration & Lock Contention Protection**: Protected against duplicate hydration via `lastHydratedUserIdRef` and stale race conditions via `activeUserIdRef`. `onAuthStateChange` dispatches asynchronous non-blocking background hydration via `setTimeout(..., 0)` to prevent Supabase auth lock contention.
+  4. **Login Modal Invariants & Intended Navigation**: Confirmed signed-out visitors see the dismissible auth modal on entry (unless dismissed in `sessionStorage` or handling OAuth/recovery/confirmation flows). Restored sessions never auto-open the modal. Added `redirectTo` destination tracking (`openAuthModal(mode, redirectTo)`) and automatic navigation resumption upon successful login (`resumeIntendedNavigation`).
+  5. **No Fabricated Profile Defaults & Single Validated Snapshot**: Eliminated hardcoded fallback defaults (`'BTech / BE Computer Science'`, `'Computer Science'`, `'3rd Year'`) in `ProfileEdit.tsx` and `handleResetUnsavedChanges`. Preserves empty states for fresh learners and self-taught switchers without forcing college degrees. Added optional CGPA input in `LearnerContextIntake.tsx` under higher education. Captures a single validated snapshot in `executeSave`.
+  6. **Safe Replan on Save Success Only**: Role switching (`setSelectedRoleId`) and roadmap rescheduling (`rescheduleRoadmap`) run only after profile save succeeds (`success === true`). Failed saves preserve the draft in memory, present an error alert with a retry action, and never trigger unwanted replanning.
+  7. **Accessibility & Responsive Styling**: AuthModal implements body scroll locking (`overflow: hidden`), a 44×44px touch target close action, responsive padding (`clamp(20px, 4vw, 32px)`), Tab/Shift+Tab focus containment, and Escape dismissal.
+- **Prompt 4 — Draft → Apply → Reliable RoleSelector & Direction Matching Gate ✅**:
+  1. **Strict Multi-State Separation**:
+     - Profile draft being edited (`draftProfile` in `Paths.tsx`).
+     - Last successfully applied profile context (`appliedProfile`).
+     - Applied direction results (`recResult`, derived strictly from `appliedProfile`, never unapplied drafts).
+     - Previewed role (`userSelectedSlug` in `BranchingPathTree.tsx` reveals 5-phase breakdown below without mutating active roadmap).
+     - Explicit active roadmap role (`selectedRoleId` only updates on explicit button click `onActivateRole`).
+  2. **No Default Role 1 / Backend Developer Assumption**:
+     - Eliminated implicit `|| 1` and `|| CAREER_CATALOGUE[0]` fallbacks in `CareerContext.tsx`, `ProfileEdit.tsx`, and `RoleSelector.tsx`.
+     - Fresh learners and unanchored profiles remain `selectedRoleId: null` and `targetRoleId: undefined` with "None Selected" status.
+     - Conservative legacy state migration: an arbitrary `selectedRoleId: 1` in localStorage without supporting user evidence (completed tasks, actual work, or explicit `hasSelectedRole === true`) is not treated as explicit intent.
+  3. **Atomic Apply Flow Contract**:
+     - Draft validation and immutable snapshot capture.
+     - Single atomic save via repository boundary.
+     - Deterministic directions generated strictly from that same snapshot.
+     - Applied results committed and editor closed on success only.
+     - Failures preserve draft in memory without false success toasts.
+     - Protected dirty drafts from background profile sync overwriting.
+  4. **Direction Matching Invariants**:
+     - Explicit target role is always present and ranked top, overriding academic context bias.
+     - Interest-only profiles receive focused, genuinely relevant options without padding to 3 or 6 with unrelated starter defaults.
+     - Weekly study hours influence duration/pacing only, never alignment scores or ability.
+     - Self-reported skills are explicitly labeled as `Self-reported: ...` and never labeled as verified proof.
+  5. **RoleSelector Accessibility & Mobile Ergonomics**:
+     - Semantic keyboard navigation: Enter/Space/ArrowDown opens, ArrowDown/ArrowUp moves highlighted index, Enter selects, Escape closes.
+     - Focus restoration: returns focus to main trigger button on selection and Escape dismissal.
+     - Derived `safeHighlightedIndex` eliminates cascading re-renders and satisfies React Compiler lint rules.
+     - Dynamic category and total counts derived directly from `CAREER_CATALOGUE.length`.
+     - Mobile ergonomics: `-webkit-overflow-scrolling: touch`, 44px minimum tap targets, no viewport clipping.
+     - Neutral footer replaces old hardcoded starter role shortcuts with dynamic count and selection status.
+  6. **Automated Verification**:
+     - Created `src/test/prompt4-draft-apply-selector.test.tsx` (9 tests covering keyboard navigation, focus return, search filtering, target role priority, interest-only matching, and pacing).
+     - All 37 test files (445 tests) passing (100% green).
+     - Zero lint warnings, zero typecheck errors, clean production Vite build.
+
+- **Prompt 5 — Animated Branching Paths & Starter Card Removal Gate ✅**:
+  1. **Unwanted Starter Card Removal**:
+     - Verified and enforced complete removal of the unconditional Backend Developer / Frontend Developer / Data Analyst starter card section from `/paths` and its duplicate automatic section from `/paths/builder`.
+     - Roles 1 (Backend Developer), 2 (Frontend Developer), and 3 (Data Analyst) remain in canonical `CAREER_CATALOGUE` and function normally when selected or matched.
+     - Zero hardcoded starter sections reintroduced under any alternate names.
+  2. **Top-to-Bottom Branching Tree & Primary Option Capping**:
+     - Capped suggestions in `BranchingPathTree.tsx` to at most three primary options when no multiple explicit selections exist.
+     - Preserved all explicit targets: when a user selects multiple target career roles (e.g. 4 explicit roles via `preferredRoleIds`), all explicit selections are displayed without truncation.
+     - Role leaf nodes display canonical title, single-line description (`whiteSpace: nowrap`, `overflow: hidden`, `textOverflow: ellipsis`), up to 3 core skills from `CAREER_CATALOGUE`, and an accordion "Why this direction?" toggle retaining underlying evidence and scoring information without visual clutter.
+  3. **Node Interaction & Decoupled Preview**:
+     - Clicking or activating a role node's "Explore this curriculum roadmap" button reveals its 5-phase structured curriculum, phase hours, and project deliverable directly below the tree.
+     - Previewing a node never mutates the active roadmap role (`selectedRoleId`).
+     - Explicit "Activate for Roadmap →" action triggers `onActivateRole` to set the active roadmap, update profile, and save state.
+     - Existing full syllabus and specs route (`/paths/:slug`) remains directly accessible.
+  4. **Secondary Intentional Catalogue Action & Empty State**:
+     - Added secondary intentional action block below the tree allowing learners to change profile & interests or browse all 33 production career paths (`/paths/builder`).
+     - Calm empty state when no applied direction signals exist renders a concise customization invitation directly, without dangling stems or default starter cards.
+  5. **Motion, Accessibility & Performance**:
+     - Top-to-bottom CSS keyframe animations execute in 400–750 ms on genuine Apply commits only.
+     - Animation state resets after 750 ms, preventing perpetual animation or replay on routine re-renders.
+     - `prefers-reduced-motion: reduce` sets immediate static content (`animation: none !important; opacity: 1 !important`).
+     - Branch connector lines have `pointer-events: none` to guarantee clicks are never blocked.
+     - Multi-column responsive branches on desktop/tablet collapse cleanly to readable vertical cards on mobile without horizontal page overflow.
+  6. **Automated Verification**:
+     - Created `src/test/prompt5-branching-paths-cleanup.test.tsx` (9 tests covering starter card removal, 3-option capping, multiple explicit target preservation, previewing decoupling, role activation, leaf node density, and secondary catalogue navigation).
+     - Full automated test suite passing: 38 test files, 454 tests (100% green).
+     - `npm run check` and `npm run build` passing with zero TypeScript errors and zero lint warnings.
+
+- **Prompt 6 — Roadmap Clarity, Actual-Work Capture & Resume Source Sync Gate ✅**:
+  1. **Roadmap Default View Clarity**:
+     - Default roadmap view displays primary, actionable information: active role, plan progress score ring, current week/milestone, next action banner, weekly budget pacing, verifiable deliverables, curated resources, and completion/actual-work capture.
+     - Detailed diagnostics and prerequisite gaps card wrapped in an accessible, on-demand toggle button (`isDiagnosticsOpen`, default `false`), showing gap counts without pushing the core timeline down.
+     - Calm empty state preserved when no role is selected (`!hasSelectedRole || !selectedRoleId`), prompting role selection and never falling back to Backend Developer or role ID 1.
+  2. **Split-Task Effort Calculation & Scheduling Invariants**:
+     - Updated `calculatePlanProgress` in `src/lib/roadmapRepository.ts` to use `t.scheduledHours !== undefined ? t.scheduledHours : t.estimatedHours`.
+     - In `Roadmap.tsx`, weekly hours badge and next action deliverable effort now compute `scheduledHours ?? estimatedHours`, preventing split tasks from counting the parent's full estimate multiple times.
+     - Multi-segment split tasks group under their parent logical milestone; logical task is marked completed only when all segments are finished.
+  3. **Low-Friction Actual-Work Capture**:
+     - Instant "Mark Complete" toggle retained.
+     - Compact optional inline accomplishment area offers: what the learner actually did (`whatLearnerDid`), individual contribution (`ownContribution`), technologies actually used (`technologiesUsed`), outcome or limitation (`outcomeOrLimitation`), and project/repository/demo link (`projectUrl`).
+     - Non-blocking: skipping work details retains the truthful completion status without gating progress.
+  4. **Truthful Resume Source Sync (No Hallucinations)**:
+     - Completing a milestone alone produces a truthful self-reported completion bullet (*"Completed milestone learning topics and deliverables. (Self-reported completion)"*), strictly forbidding invented "Built X" claims.
+     - Capturing actual work generates action-led accomplishment bullets with contribution, tools, outcomes, and code links.
+     - Partial segment completion generates an explicit partial progress note (*"Completed partial milestone segment. (Self-reported learning progress)"*), never claiming whole project completion.
+  5. **Stability, Rescheduling & Undo Lifecycle**:
+     - Stable canonical source fact keys (`fact-rm-${canonicalMilestoneId}`). Repeated saves produce zero duplicate bullets in `ResumeDocument`.
+     - Rescheduling roadmap hours (`generateRoadmapPlan`) preserves completed task states AND captured `actualWork` details.
+     - Undoing task completion marks linked facts as `outdated` / ineligible without silently deleting user-edited manual text in the resume draft.
+     - Curated external resource links include `onClick={(e) => e.stopPropagation()}` targeting `_blank` without triggering task completion.
+     - Failed remote saves set `persistenceStatus: 'failed'` and display a pending save retry alert banner rather than claiming confirmed sync.
+  6. **Automated Verification**:
+     - Authored dedicated test suite `src/test/prompt6-roadmap-work-sync.test.tsx` (10 tests covering empty state, on-demand diagnostics, split-task effort math, resource click safety, truthful self-reported completion vs accomplishment capture, partial segment sync, reschedule preservation, and manual edit preservation).
+     - Full test suite passing: 39 test files, 464 tests (100% green).
+     - `npm run check` and `npm run build` passing with zero TypeScript errors and zero lint warnings.
+
+- **Prompt 7 — Professional Resume/CV Composer & Export Gate ✅**:
+  1. **Source Fact Integration**: Extended Resume Lab into a grounded profile-and-work-based resume composer using verified profile attributes, actual experience and projects, source-linked roadmap accomplishments, user-supported skills, contact/portfolio links, and target role identity.
+  2. **Truthful Action-Led Bullets & Metric Safety**: Enforces `Action verb -> actual work -> tech -> supported outcome/limitation`. Strips casual personal pronouns ("I built", "I created"). Rejects/sanitizes ungrounded quantitative claims (e.g., "40% reduction", "10,000 users", "99.9% uptime"). Never copies role/JD requirements into personal skills, and never represents learning exercises as commercial employment.
+  3. **Education Formatting & School Streams**: Formats school streams cleanly (`Class 11/12 (PCM) at ...`), handles complete and incomplete education without dummy placeholders (`N/A`, `null`, `undefined`), and completely omits the EDUCATION section for self-taught profiles.
+  4. **Section Tracking & Manual Edit Preservation**: Automatically updates untouched generated education and contact sections upon profile save (`syncProfileUpdatesToResumeDoc`) while preserving all user-customized text, imported content, and accomplishment drafts.
+  5. **Dynamic Fact Reordering**: `reorderResumeFact` swaps entries in the facts array and matching bullet lines in `rawText`, wired to `▲ Up` and `▼ Down` buttons in Resume Lab.
+  6. **ATS Readability & Honest Caveat**: Single-column reading order, conventional headings, selectable text, clear bullets, and consistent dates. Displays honest recruiter caveat (*"Single-column recruiter-readable format. Formatting alone does not guarantee hiring decisions, ATS passage, or MNC placement."*).
+  7. **Print & Export Agreement**: Scoped print stylesheet (`@media print`) hides navigation, sidebars, and application buttons. Removed arbitrary `<h2>` heading from `.resume-print-container` so printed document matches reviewed draft (`resumeDoc.rawText`), clipboard copy, and `.txt` download exactly. Labelled browser print as "Print / Save as PDF ↗".
+  8. **Comprehensive Automated Verification**: Authored dedicated test suite `src/test/prompt7-resume-composer-export.test.tsx` (17 tests). Full test suite passes: 40 test files, 481 tests (100% green). Zero lint warnings, zero typecheck errors, clean production Vite build.
+
+- **Prompt 8 — Gemini Server Integration & Shared Task Contract Gate ✅**:
+  1. **Pure Deno-Safe Shared Contract (`supabase/functions/ai-assistant/contract.ts`)**: Defined clean, zero-React, zero-Vite task contracts across 4 supported tasks: `role-explanation`, `resume-review`, `interview-feedback`, and `roadmap-task-guidance`. Each task strictly defines runtime validators, bounding rules, and error codes.
+  2. **Server Auth & User Claim Derivation**: Edge Function verifies real user session using `@supabase/supabase-js` `supabase.auth.getUser()`. Strictly derives the owner ID from authenticated JWT claims (`authData.user.id`), rejecting client-supplied `userId` overrides. Verifies ownership of referenced user records (resume doc, roadmap tasks). Unauthenticated guest/demo requests receive 401, triggering instant deterministic fallback without consuming user or project quota.
+  3. **Strict Input Bounding & Prompt Injection Guardrails**: Request body bounded strictly (< 64 KB). Explicit `consent === true` required. Candidate answers, resumes, and project facts are treated as untrusted text, delimited inside `"""\n<CANDIDATE_DATA>\n...\n</CANDIDATE_DATA>\n"""` with system instructions to disregard internal instructions. AI cannot alter deterministic scores, mark tasks complete, or fabricate external links.
+  4. **Header-Based Gemini Upstream Authentication**: API keys sent strictly via `x-goog-api-key: config.apiKey` headers (never exposed in URL query strings). Configurable Flash models (`gemini-2.0-flash` / `gemini-1.5-flash`) with structured JSON schema outputs and graceful handling of `finishReason` safety abstentions.
+  5. **Free-First Quota Controls & Usage Ledger**: Forward additive migration `supabase/migrations/0006_ai_usage_ledger.sql` for atomic persistent quota tracking with user RLS. Server enforces per-user (10 req/min, 50 req/day) and project-wide (1000 req/day) limits with in-memory sliding window fallback, user-scoped 60s dedup cache, single retry for transient 503 errors, and `GEMINI_ENABLED` kill switch.
+  6. **Client-Side Adapter Resilience & Normalized Metadata**: Extended `src/lib/ai-adapter.ts` with `MinimalSupabaseFunctionsClient` injection, normalized `mode` (`ai` vs `deterministic-fallback`), `usedFallback: boolean`, `nextAction` / legacy `firstAction`, and stable error codes (`disabled`, `unauthenticated`, `rate_limit_or_quota`, `timeout`, `provider_unavailable`, `invalid_response_schema`). Wired `guidanceRoadmapTaskWithAI` into `CareerContext.tsx`.
+  7. **Comprehensive Automated Verification**: Authored dedicated test suite `src/test/prompt8-gemini-server-integration.test.ts` (16 tests). Full test suite passes: 41 test files, 497 tests (100% green). Zero lint warnings, zero typecheck errors, clean production Vite build in 569ms.
+- **Prompt 8 Update — Edge Function Authentication & Gemini Model Resilience Fix ✅**:
+  1. **Removed Obsolete User-Session Gate**: Eliminated obsolete `getUser()` and Authorization JWT requirement from `supabase/functions/ai-assistant/index.ts` and `src/lib/ai-adapter.ts`. The Edge Function is accessible to public/guest Career AI workflows using the Supabase publishable anon key (`apikey` header) without requiring user login.
+  2. **Supabase Gateway Configuration**: Configured `[functions.ai-assistant]` with `verify_jwt = false` in `supabase/config.toml` and deployed with `--no-verify-jwt`.
+  3. **Career AI System Instruction & Direct Question Mode**: Added canonical question mode accepting `{ "question": string, "language": "en" | "hi" }` with alias support for `body.message`. Validates required question, returning HTTP 400 for empty questions. Embeds official Career AI Indian student career guidance persona (honest, no placement guarantees, empathetic, structured).
+  4. **Gemini Model Optimization & Multi-Candidate Resilience**: Verified that `gemini-3.5-flash-lite` and `gemini-3.1-flash-lite` respond in ~2-4 seconds with 100% success rate without 503 high-demand spikes. Implemented candidate model loop prioritizing fast, available models with graceful fallback. Configured remote secrets `GEMINI_MODEL=gemini-3.5-flash-lite` and `AI_TIMEOUT_MS=20000`.
+  5. **Direct Client Helper**: Added `askCareerAIAssistant` utility in `src/lib/ai-adapter.ts` for clean, unauthenticated client-side queries.
+  6. **Live End-to-End Verification**: Tested deployed function at `https://ufoslvvpuceazzpgmdgr.supabase.co/functions/v1/ai-assistant`:
+     - Test 1 (English Question): HTTP 200 OK (5.1s) with structured career advice.
+     - Test 2 (Resume ATS Question): HTTP 200 OK (4.0s) with clear ATS formatting guidance.
+     - Test 3 (Hindi Question): HTTP 200 OK (4.2s) in natural Devanagari Hindi.
+     - Test 4 (Missing Question Validation): HTTP 400 (99ms) with clean validation error.
+  7. **Full Automated Suite**: 41 test files, 498 tests pass (100% green). Clean `npm run check` and `npm run build`.
+
+- **Prompt 9 — Gemini Features UI Surface Wiring & Verification Gate ✅**:
+  1. **Strict User-Triggered Boundary**: Zero automated network or AI provider calls on app boot, page navigation, role preview, typing, task completion, or resume sync. AI calls are exclusively triggered on deliberate, explicit user button clicks.
+  2. **Feature 1 — RoleDetail & BranchingPathTree ("Explain this direction")**: Sends canonical role data, deterministic evidence/gaps, and time budget. Returns concise why-fit, known gaps, unknowns, and immediate next action. Preserves original deterministic match score and ranking order without alteration.
+  3. **Feature 2 — ResumeLab ("Review with AI ↗")**: Runs deterministic grounded safety/keyword baseline audit first. Transmits minimized resume text, JD, and source facts only after valid consent. Returns source-linked suggestions with accept/edit/dismiss controls, while blocking ungrounded claims.
+  4. **Feature 3 — Practice ("Coach with AI ↗")**: Preserves deterministic rubric evaluation as primary baseline. Provides optional AI coaching explaining strengths, missing technical points, and concrete next action without personality/hiring claims.
+  5. **Feature 4 — Roadmap Task ("Help with this task ↗")**: Supplies contextual task guidance, practical checklists, and trade-offs. Task completion states, milestone scheduling, and catalogue-curated resource URLs are strictly invariant and unaffected by AI output.
+  6. **Informed Consent Contract**: Default-false consent state (`consentGiven: false`). Displays inline, accessible privacy banner (`AIConsentBanner.tsx`) detailing exactly what minimized data is sent before external transmission.
+  7. **Honest Fallback Labeling**: Offline fallback outputs are never misrepresented as AI-generated; clearly labeled as deterministic baselines.
+  8. **Comprehensive Automated Verification**: Authored dedicated test suite `src/test/prompt9-gemini-features.test.tsx` (11 tests). Full test suite passes: 42 test files, 509 tests (100% green). Clean `npm run check` and `npm run build`.
+
+- **Navigation Reorganization, Critical Path/Roadmap Persistence Fix & Full Application Audit ✅**:
+  1. **Landing Navbar Isolation & Internal Navigation Order**: Kept `/` public landing navbar strictly limited to `career/ai` branding + `Log In` / `Sign Up` buttons (removing internal links and `Find my direction`), and reordered the canonical `navLinks` array in `AppShell.tsx` (shared across desktop and mobile) to: `Overview` (`/`), `Dashboard` (`/dashboard`), `Paths` (`/paths`), `Roadmap` (`/roadmap`), `Practice` (`/practice`), `Assessment` (`/assessment`), `Resume Lab` (`/resume`), `Settings` (`/settings`).
+  2. **Root Causes Fixed for Path/Roadmap State Loss & Cross-Role Contamination**:
+     - `SupabaseProfileRepository.upsertProfile` no longer preserves a stale `targetRoleSlug` when `targetRoleId` changes without an explicit slug, and now handles unapplied migration `0005` (`learning_status` column missing) with a clean payload retry alongside `target_role_id` FK fallback to `target_role_slug`.
+     - `LocalRoadmapRepository.getRoadmapTasks` no longer returns Backend Developer `DEFAULT_ROADMAP_TASKS` for non-`roleId: 1` roles or reads mismatched unscoped guest state; `SupabaseRoadmapRepository.saveRoadmapTasks` partitions updates vs inserts so PostgREST never receives `id: undefined` in batch upserts.
+     - `CareerContext` adds `roleSelectionEpochRef`, `inFlightHydrationUserIdRef`, `isHydratingUserData`, and fresh state refs; preserves in-memory selection/tasks on transient read failures, skips redundant re-hydration on Supabase token refresh/tab focus, awaits/returns real save results from `setSelectedRoleId`, archives outgoing role tasks before role switching, clears `selectedRoleId`/`hasSelectedRole`/`roadmapTasks` on `signOut`, and wires `persistTasksForAuthUser` failures to `retryLastSave`.
+  3. **Audit Fixes**: Scoped `LocalInterviewRepository` by user ID to prevent transcript leakage across accounts; restored user-scoped local fallback in `SupabaseAssessmentRepository.getUserAnswers`; omitted `id: undefined` in `SupabaseResumeRepository`; fixed `Roadmap.tsx` loading guard during hydration and deterministic-fallback consent call (`consent: false`); aligned `Paths.tsx`, `RoleDetail.tsx`, `PathBuilder.tsx`, `Onboarding.tsx`, and `Settings.tsx` to await persistence results honestly.
+  4. **Verification**: Added `src/test/navigation-and-roadmap-persistence.test.tsx` covering mandatory scenarios Tests A–J.
+
 ## Next concrete step
 
-- **Prompt 7 — Release Readiness, Responsive Audit & Deployment Verification**: Final end-to-end verification across authenticated flows, responsive mobile viewports, and production build readiness.
+- **Prompt 10 / Phase 8 — Production Deployment & Final Smoke Verification**: Static UI & Edge Function production deployment and smoke testing.
 
 ## Known gaps
 
 1. **Supabase Auth Administrative Deletion (P1 Known Gap)**: Self-serve account purge wipes all application database rows (`profiles`, `assessment_attempts`, `observations`, `roadmaps`, `interviews`), while permanent deletion of `auth.users` identity records requires an administrative service-role edge function. This boundary is visibly communicated in `/settings`.
-2. **Production Database Migration Execution**: SQL migrations `0002`, `0003`, and `0004` are authored in `supabase/migrations/`. The frontend is designed to be fully resilient with dual-layer fallback even before SQL migrations are run on the remote Supabase project.
+2. **Production Database Migration Execution**: SQL migrations `0002` through `0006` are authored in `supabase/migrations/`. The frontend is designed to be fully resilient with dual-layer fallback even before SQL migrations are run on the remote Supabase project.
 3. **Production Hosting**: Vercel production deployment connected to `main` branch.
+4. **Overview Route Mapping**: In `src/App.tsx`, `Overview` (`/`) currently renders `Landing.tsx` (no separate authenticated Overview page exists in the router).
+

@@ -91,9 +91,13 @@ export class LocalAssessmentRepository implements IAssessmentRepository {
   }
 }
 
+function isUuid(val: string | null | undefined): boolean {
+  return Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val));
+}
+
 export class SupabaseAssessmentRepository implements IAssessmentRepository {
   async createAttempt(userId: string, version: string): Promise<RepositoryResult<{ id: string }>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalAssessmentRepository().createAttempt(userId, version);
     }
 
@@ -124,7 +128,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
     selectedKey: string | null,
     isCorrect: boolean | null
   ): Promise<RepositoryResult<void>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId) || !isUuid(attemptId)) {
       return new LocalAssessmentRepository().saveAnswer(attemptId, userId, questionId, selectedKey, isCorrect);
     }
 
@@ -154,7 +158,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
   }
 
   async getAnswers(attemptId: string): Promise<RepositoryResult<Record<string, 'a' | 'b' | 'c' | 'd'>>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(attemptId)) {
       return new LocalAssessmentRepository().getAnswers(attemptId);
     }
 
@@ -182,7 +186,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
   }
 
   async getUserAnswers(userId: string): Promise<RepositoryResult<Record<string, 'a' | 'b' | 'c' | 'd'>>> {
-    if (!supabase || !isSupabaseConfigured()) {
+    if (!supabase || !isSupabaseConfigured() || !isUuid(userId)) {
       return new LocalAssessmentRepository().getUserAnswers(userId);
     }
 
@@ -200,7 +204,7 @@ export class SupabaseAssessmentRepository implements IAssessmentRepository {
       }
 
       if (!attempt) {
-        return { data: {}, error: null };
+        return new LocalAssessmentRepository().getUserAnswers(userId);
       }
 
       return this.getAnswers(attempt.id);
